@@ -1,8 +1,12 @@
 # auto-ai-setup
 
+## Estado actual
+
+MVP local en desarrollo: CLI TypeScript para analizar un proyecto y preparar configuraciones de agentes con aprobación explícita. El flujo soporta Kiro, Claude Code, OpenAI Codex y OpenCode; la integración de Skills mediante `npx autoskills` es externa al plan transaccional local. No se deben presentar AWS Bedrock, backend remoto, telemetría ni hooks de seguridad como capacidades del MVP.
+
 > **CLI local e interactiva para preparar proyectos para flujos de trabajo con agentes de IA.**
 
-Analiza evidencia local, detecta el stack tecnológico, recomienda CLIs relacionadas y permite configurar servidores MCP, reglas de agente, slash commands, hooks y Skills mediante un plan determinista que requiere aprobación explícita antes de escribir cualquier archivo. Configura Kiro, Claude Code, OpenAI Codex y OpenCode, cada uno en su propia ruta oficial.
+Analiza evidencia local, detecta el stack tecnológico, recomienda CLIs relacionadas y prepara servidores MCP, reglas de agente y slash commands mediante un plan determinista. La CLI no aplica el plan sin aprobación explícita. Configura Kiro, Claude Code, OpenAI Codex y OpenCode, cada uno en su propia ruta oficial. La integración opcional de Skills requiere una autorización independiente.
 
 [![CI](https://github.com/HeberYesid/auto-ai-setup/actions/workflows/ci.yml/badge.svg)](https://github.com/HeberYesid/auto-ai-setup/actions)
 [![npm version](https://img.shields.io/npm/v/auto-ai-setup)](https://www.npmjs.com/package/auto-ai-setup)
@@ -50,10 +54,12 @@ evidencia del proyecto → stack confirmado → selección → plan verificable 
 
 ## Desarrollo local
 
+Antes de instalar, ten disponible Node.js 22 o superior y pnpm 11.15.1, la versión fijada en `package.json`. Si ya tienes esa versión de pnpm, no necesitas ejecutar `corepack enable`; ese comando solo aplica si tienes Corepack y lo usas para gestionar pnpm.
+
 ```bash
 git clone https://github.com/HeberYesid/auto-ai-setup.git
 cd auto-ai-setup
-corepack enable
+# Solo si usas Corepack para gestionar pnpm: corepack enable
 pnpm install --frozen-lockfile
 ```
 
@@ -86,13 +92,9 @@ El archivo `dist/cli/bin.js` se genera a partir del código fuente compilado, po
 lo que hay que volver a ejecutar `pnpm run build` después de cambiar el código.
 Estos comandos no publican el paquete ni requieren una instalación global.
 
-## Inicio rápido (PROXIMAMENTE, actualmente solo disponible en local)
+## Inicio rápido
 
-```bash
-npx auto-ai-setup@0.1.0
-```
-
-No requiere instalación global. La CLI solicita el proyecto si no se indica `--path`, detecta el stack, presenta un plan y aplica los cambios únicamente tras aprobación explícita.
+Usa los pasos de [desarrollo local](#desarrollo-local). Los ejemplos siguientes usan la CLI compilada y no dependen de que el paquete esté publicado en npm. La CLI solicita el proyecto si no se indica `--path`, detecta el stack, presenta un plan y aplica los cambios únicamente tras aprobación explícita.
 
 ### Opciones disponibles
 
@@ -103,6 +105,7 @@ No requiere instalación global. La CLI solicita el proyecto si no se indica `--
 | `--verbose`           | Incluye evidencias de stack y decisiones de compatibilidad en los eventos.                                                        |
 | `--recover`           | Busca y recupera una transacción incompleta del proyecto indicado.                                                                |
 | `--no-animation`      | Presentación estática, sin animaciones.                                                                                           |
+| `--agents <lista>`    | Selecciona agentes (`kiro`, `claude-code`, `codex`, `opencode`) cuando se desea limitar la configuración.                         |
 | `--non-interactive`   | No solicita nada; requiere `--path` y `--mode auto`. Previsualiza y no aplica nada.                                               |
 | `--json`              | Como `--non-interactive` y escribe un único resumen JSON redactado en `stdout`.                                                   |
 | `-h`, `--help`        | Muestra la ayuda de uso en `stdout`.                                                                                              |
@@ -119,13 +122,13 @@ y el motivo en el resumen. Usa `--mode auto` para automatizar.
 ### Modo automático — proyecto existente
 
 ```bash
-npx auto-ai-setup@0.1.0 --path . --mode auto
+node dist/cli/bin.js --path . --mode auto
 ```
 
 ### Modo manual — con verbosidad
 
 ```bash
-npx auto-ai-setup@0.1.0 --path . --mode manual --verbose
+node dist/cli/bin.js --path . --mode manual --verbose
 ```
 
 Requiere una terminal interactiva, porque la selección se hace componente por componente.
@@ -133,7 +136,7 @@ Requiere una terminal interactiva, porque la selección se hace componente por c
 ### Previsualización procesable (sin cambios)
 
 ```bash
-npx auto-ai-setup@0.1.0 --path . --mode auto --json
+node dist/cli/bin.js --path . --mode auto --json
 ```
 
 Escribe un único resumen JSON redactado en `stdout` y no modifica el proyecto. El documento contiene
@@ -146,7 +149,7 @@ salida, los avisos y los errores sin escribir nada en el proyecto.
 ## Requisitos previos
 
 - Node.js 22 o superior
-- `npx`, incluido con npm
+- `npx`, incluido con npm, si quieres abrir la TUI opcional de autoskills
 - Terminal interactiva (TTY de entrada y salida) para aplicar cambios; los modos `--non-interactive` y `--json` funcionan en tuberías pero solo previsualizan
 - Permisos de lectura y escritura sobre el proyecto objetivo
 - Conexión de red únicamente si se autoriza abrir la TUI oficial `npx autoskills`
@@ -161,7 +164,7 @@ salida, los avisos y los errores sin escribir nada en el proyecto.
 
 ```mermaid
 flowchart TD
-    A([Inicio: npx auto-ai-setup]) --> B[1. Validar directorio objetivo]
+    A([Inicio: CLI local]) --> B[1. Validar directorio objetivo]
     B -->|inválido| E2([Salida 2: entrada inválida])
     B --> C[2. Detectar y confirmar stack]
     C --> D{3. Autorizar autoskills TUI}
