@@ -16,9 +16,9 @@ Analiza evidencia local, detecta el stack tecnológico, recomienda CLIs relacion
 
 ## 🎯 Demo y video
 
-| Recurso                            | Enlace                                                |
-| ---------------------------------- | ----------------------------------------------------- |
-| **Video de presentación** | https://youtu.be/6mrmI47YVTs                     |
+| Recurso                   | Enlace                       |
+| ------------------------- | ---------------------------- |
+| **Video de presentación** | https://youtu.be/6mrmI47YVTs |
 
 ---
 
@@ -92,6 +92,32 @@ El archivo `dist/cli/bin.js` se genera a partir del código fuente compilado, po
 lo que hay que volver a ejecutar `pnpm run build` después de cambiar el código.
 Estos comandos no publican el paquete ni requieren una instalación global.
 
+## Importar Chrome de piloto-ai
+
+Esta fase trabaja sobre una **copia de prueba** con la dependencia local `chrome-devtools-mcp` 1.17.0 y el lanzador revisado `scripts/chrome-mcp.mjs`. No instala paquetes. El importador reconoce los nombres `chrome_devtools` y `chrome-devtools`. Si ambos existen, si el lanzador cambió o si hay una definición incompatible, detiene la operación.
+
+Desde el motor compilado, revisa la vista previa antes de aplicar. En PowerShell puedes guardar la huella junto con el resto del plan.
+
+```powershell
+$destino = 'C:\proyectos\copia-piloto'
+$opciones = @('mcp', '--path', $destino, '--agents', 'codex,claude-code')
+$plan = node dist/cli/bin.js @opciones | ConvertFrom-Json
+$plan.files
+```
+
+Si apruebas los destinos, aplica esa misma huella y comprueba la sincronización.
+
+```powershell
+node dist/cli/bin.js @opciones --apply $plan.fingerprint
+node dist/cli/bin.js mcp --path $destino --check
+node dist/cli/bin.js mcp --path $destino --t3
+```
+
+- La primera importación toma únicamente el Chrome local de `.mcp.json`. El manifiesto `.ai/project.json` guarda la selección portable. Se pueden añadir destinos, sin retirar otros automáticamente. Kiro y OpenCode usan los identificadores `kiro` y `opencode`.
+- Codex conserva el tiempo de arranque de 60 segundos y resuelve la ruta absoluta en cada copia. Mantén esa configuración local fuera del control de versiones. Tras mover el proyecto, genera otra vista previa y aprueba el cambio de ruta.
+- `--check` devuelve 0 si está sincronizado, 1 si quedan cambios y 2 ante un error. `--t3` solo imprime la definición local. No registra ni inicia servidores.
+- El comando normal omite la receta alternativa de Chrome cuando detecta el lanzador o el manifiesto. Los scripts antiguos de sincronización del piloto todavía esperan sus marcadores originales. Después de importar, usa este subcomando en la copia. La sustitución de esos scripts se realizará en la siguiente fase.
+
 ## Inicio rápido
 
 Usa los pasos de [desarrollo local](#desarrollo-local). Los ejemplos siguientes usan la CLI compilada y no dependen de que el paquete esté publicado en npm. La CLI solicita el proyecto si no se indica `--path`, detecta el stack, presenta un plan y aplica los cambios únicamente tras aprobación explícita.
@@ -155,8 +181,6 @@ salida, los avisos y los errores sin escribir nada en el proyecto.
 - Conexión de red únicamente si se autoriza abrir la TUI oficial `npx autoskills`
 
 ---
-
-
 
 ---
 

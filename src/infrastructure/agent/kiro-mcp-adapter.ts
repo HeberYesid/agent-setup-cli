@@ -50,6 +50,7 @@ export type McpTransport = McpStdioTransport | McpRemoteTransport;
 /** A catalog-provided MCP definition. `env` values are deliberately ignored. */
 export interface McpServerDefinition {
   readonly id: string;
+  readonly startupTimeoutSeconds?: number;
   readonly transport?: McpTransportKind;
   readonly command?: string;
   readonly args?: readonly string[];

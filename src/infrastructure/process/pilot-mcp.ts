@@ -1,0 +1,131 @@
+import { createHash, randomUUID } from "node:crypto";
+import { realpath } from "node:fs/promises";
+import { join } from "node:path";
+import {
+  asCanonicalPath,
+  asSafeProjectPath,
+  createApprovedPlan,
+  createChangePlanner,
+  type ComponentId,
+  type FileChange,
+  type RunId,
+  type Sha256,
+} from "../../domain/index.js";
+import { NodeTransactionalFileSystem } from "../fs/index.js";
+import { PersistentTransactionEngine } from "../transaction/engine.js";
+import { importChrome, launcher, parseObject, pilotTargets, profilePath, readProfile, selectedAgents } from "../agent/pilot-profile.js";
+
+const digest = (text: string) => createHash("sha256").update(text).digest("hex") as Sha256;
+const checkedPath = (path: string) => {
+  const checked = asSafeProjectPath(path);
+  if (!checked.ok) throw new Error("Ruta no admitida.");
+  return checked.value;
+};
+const scriptDigest = "88d6e2e3ee577a0ea7cc930e26c3dcc76297b7d683dc31adac9e97cc49aa0db6";
+export async function pilotMcp(args: readonly string[]) {
+  const options = new Map<string, string>();
+  for (let i = 0; i < args.length; i++) {
+    const key = args[i] ?? "";
+    if (!["--path", "--agents", "--apply", "--t3", "--check"].includes(key) || options.has(key))
+      throw new Error("Opción MCP inválida o repetida.");
+    const value = key === "--t3" || key === "--check" ? "true" : args[++i];
+    if (!value || value.startsWith("--")) throw new Error("Falta valor para " + key);
+    options.set(key, value);
+  }
+  const requested = options.get("--path");
+  if (!requested || ["--check", "--apply", "--t3"].filter((k) => options.has(k)).length > 1)
+    throw new Error("Uso: mcp --path <proyecto> [--agents <lista>] [--check | --apply <huella> | --t3]");
+  const canonical = asCanonicalPath(await realpath(requested));
+  if (!canonical.ok || [...canonical.value].some((char) => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127))
+    throw new Error("Ruta de proyecto inválida.");
+  const root = canonical.value;
+  const fileSystem = new NodeTransactionalFileSystem(root);
+  const inputs = new Map<string, string | null>();
+  const read = async (path: string) => {
+    const safe = checkedPath(path);
+    if (!(await fileSystem.validateContained(safe)).ok) throw new Error("Destino inseguro: " + path);
+    const text = (await fileSystem.exists(safe))
+      ? new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(await fileSystem.read(safe))
+      : undefined;
+    inputs.set(path, text === undefined ? null : digest(text));
+    return text;
+  };
+  const script = await read(launcher);
+  if (!script || digest(script.replaceAll("\r\n", "\n").trim()) !== scriptDigest)
+    throw new Error("El lanzador de Chrome está ausente o difiere del piloto revisado.");
+  const pkg = parseObject((await read("package.json")) ?? "{}");
+  const deps = pkg.devDependencies;
+  if (typeof deps !== "object" || !deps || !("chrome-devtools-mcp" in deps) || deps["chrome-devtools-mcp"] !== "1.17.0")
+    throw new Error("Se requiere la dependencia local chrome-devtools-mcp 1.17.0 del piloto.");
+  const beforeProfile = await read(profilePath);
+  const saved = beforeProfile === undefined ? undefined : readProfile(beforeProfile);
+  const id = saved?.id ?? importChrome((await read(".mcp.json")) ?? "{}");
+  const local = { command: "node", args: [join(root, launcher)] };
+  if (options.has("--t3")) return { mcpServers: { [id]: local } };
+  const agents = selectedAgents(
+    options
+      .get("--agents")
+      ?.split(",")
+      .map((x) => x.trim()) ?? saved?.agents,
+  );
+  if (saved && saved.agents.some((agent) => !agents.includes(agent)))
+    throw new Error("No se retiran destinos existentes durante la importación.");
+  const changes: FileChange[] = [];
+  const fileContents = new Map<string, Uint8Array>();
+  function propose(path: string, before: string | undefined, after: string) {
+    if (before === after) return;
+    const operation = "profile:" + path;
+    changes.push({
+      id: operation,
+      componentId: "mcp.chrome-devtools" as ComponentId,
+      destination: checkedPath(path),
+      action: before === undefined ? "create" : "modify",
+      conflict: "none",
+      reason: "Importar Chrome del piloto",
+      preview: { kind: "text", content: id, truncated: false },
+      ...(before === undefined ? {} : { beforeDigest: digest(before) }),
+      afterDigest: digest(after),
+    });
+    fileContents.set(operation, new TextEncoder().encode(after));
+  }
+  const profile = { ...(saved?.data ?? { schemaVersion: 1, tools: ["chrome-devtools-mcp"], mcp: [id] }), agents };
+  if (!saved || agents.length !== saved.agents.length) propose(profilePath, beforeProfile, JSON.stringify(profile, null, 2) + "\n");
+  for (const agent of agents) {
+    const target = pilotTargets[agent];
+    if (!target) throw new Error("Destino no disponible para Chrome: " + agent);
+    if (agent === "opencode" && (await read("opencode.jsonc")) !== undefined)
+      throw new Error("Revisa opencode.jsonc antes de crear opencode.json.");
+    const before = await read(target.path);
+    const server = { id, command: "node", args: agent === "codex" ? local.args : [launcher], startupTimeoutSeconds: 60 };
+    const after = target.render({ path: checkedPath(target.path), format: "json", text: before ?? "" }, server);
+    propose(target.path, before, after);
+  }
+  const files = changes.map(({ destination, action }) => ({ destination, action }));
+  const fingerprint = digest(JSON.stringify({ root, agents, id, inputs: [...inputs], changes }));
+  const preview = { agents, server: id, launcher, files, fingerprint };
+  if (!options.has("--apply")) return { ...preview, status: files.length ? "pending" : "current" };
+  if (options.get("--apply") !== fingerprint) throw new Error("La vista previa cambió. Revisa el plan de nuevo.");
+  if (!files.length) return { ...preview, status: "current" };
+  const built = await createChangePlanner().build({
+    root,
+    runId: randomUUID() as RunId,
+    mode: "auto",
+    stack: { items: [], resolvedConflicts: [], digest: fingerprint },
+    components: [],
+    fileChanges: changes,
+    externalOperations: [],
+    now: new Date().toISOString(),
+  });
+  if (!built.ok) throw new Error(built.error.message);
+  const approved = createApprovedPlan(built.value, {
+    planHash: built.value.planHash,
+    globalApproved: true,
+    conflicts: {},
+    incompatibleComponents: [],
+    networkOperations: [],
+  });
+  if (!approved.ok) throw new Error(approved.error.message);
+  const result = await new PersistentTransactionEngine({ fileSystem, fileContents }).apply(approved.value, new AbortController().signal);
+  if (result.status !== "committed") throw new Error("Transacción MCP " + result.status + ". " + result.errors.join(" "));
+  return { ...preview, status: "applied" };
+}

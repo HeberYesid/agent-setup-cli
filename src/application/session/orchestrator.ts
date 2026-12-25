@@ -73,6 +73,7 @@ export interface SessionDependencies {
   readonly detectorRegistry?: StackDetectorRegistry;
   readonly catalogFactory?: (root: import("../../domain/index.js").CanonicalPath) => AutoSkillsGateway;
   readonly componentDefinitions?: readonly ComponentDefinition[];
+  readonly projectComponents?: (root: import("../../domain/index.js").CanonicalPath) => Promise<readonly ComponentDefinition[]>;
   readonly projectionFactory: (
     root: import("../../domain/index.js").CanonicalPath,
     agents?: readonly import("../../domain/index.js").AgentId[],
@@ -373,7 +374,8 @@ export class SessionOrchestrator implements SessionOrchestratorPort {
         );
     }
 
-    let catalog: CatalogSnapshot | undefined;    let catalogGateway: AutoSkillsGateway | undefined;
+    let catalog: CatalogSnapshot | undefined;
+    let catalogGateway: AutoSkillsGateway | undefined;
     const catalogWarnings: string[] = [];
     if (this.dependencies.catalogFactory !== undefined) {
       catalogGateway = this.dependencies.catalogFactory(root);
@@ -401,7 +403,9 @@ export class SessionOrchestrator implements SessionOrchestratorPort {
       } else catalogWarnings.push("Ejecución de autoskills cancelada");
     }
     const definitions = [
-      ...(this.dependencies.componentDefinitions ?? []),
+      ...(this.dependencies.projectComponents
+        ? await this.dependencies.projectComponents(root)
+        : (this.dependencies.componentDefinitions ?? [])),
       ...(catalog?.entries ?? []).map((entry): ComponentDefinition => ({
         id: entry.id,
         type: "skill",
@@ -582,8 +586,7 @@ export class SessionOrchestrator implements SessionOrchestratorPort {
     };
     if (input.agents !== undefined) {
       const unknown = input.agents.filter((agent) => !(AGENT_IDS as readonly string[]).includes(agent));
-      if (unknown.length > 0)
-        throw new Error(`Agente desconocido: ${unknown.join(", ")}. Los agentes válidos son ${AGENT_IDS.join(", ")}`);
+      if (unknown.length > 0) throw new Error(`Agente desconocido: ${unknown.join(", ")}. Los agentes válidos son ${AGENT_IDS.join(", ")}`);
       return normalize(input.agents);
     }
     if (ui.chooseAgents === undefined) return undefined;

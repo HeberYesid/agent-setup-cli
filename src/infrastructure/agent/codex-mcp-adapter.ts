@@ -53,6 +53,12 @@ export const codexServerTable = (transport: McpTransport, definition: McpServerD
   if (transport.kind === "stdio") {
     lines.push(`command = ${tomlString(transport.command)}`);
     if (transport.args.length > 0) lines.push(`args = ${tomlArray(transport.args)}`);
+    if (
+      definition.startupTimeoutSeconds !== undefined &&
+      Number.isSafeInteger(definition.startupTimeoutSeconds) &&
+      definition.startupTimeoutSeconds > 0
+    )
+      lines.push(`startup_timeout_sec = ${definition.startupTimeoutSeconds}`);
     // Codex has no `${VAR}` expansion: `env_vars` forwards the variable from the local environment,
     // so no secret value is ever written to the file.
     const env = mcpEnvironmentNames(definition);

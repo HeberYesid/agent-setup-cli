@@ -69,6 +69,8 @@ export const usageText = (): string =>
     "                         --json solo es válido auto.",
     "  --agents <lista>       Agentes a configurar: " + AGENT_IDS.join(", ") + ".",
     "                         Sin selección se usan los agentes detectados en el proyecto.",
+    "  mcp --path <ruta> [--agents <lista>] [--check | --apply <huella> | --t3]",
+    "                         Importa Chrome del piloto. Por defecto solo muestra el plan.",
     "  --verbose              Añade evidencias y decisiones de compatibilidad a los eventos.",
     "  --recover              Busca y recupera una transacción incompleta del proyecto.",
     "  --no-animation         Presentación estática, sin animaciones.",

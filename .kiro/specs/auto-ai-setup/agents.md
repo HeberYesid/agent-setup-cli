@@ -4,6 +4,8 @@
 
 ## Cómo se eligen los agentes de una ejecución
 
+El subcomando mcp importa únicamente Chrome del piloto con selección explícita de destinos. La primera ejecución propone un manifiesto portable. La aplicación requiere la huella de la vista previa vigente y usa la transacción local. La exportación para T3 es de solo lectura. Un alias ambiguo o una definición ajena bloquean la migración.
+
 La selección explícita prevalece. Sin indicios ni selección, el conjunto queda vacío. Las reglas del gestor se determinan independientemente mediante packageManager o lockfile. Se admiten npm, pnpm y Bun. Ante señales contradictorias se conserva el conflicto.
 
 La resolución se calcula una sola vez por ejecución y se comparte con todos los adaptadores: un plan cuyo conjunto de agentes variara entre adaptadores no sería determinista.

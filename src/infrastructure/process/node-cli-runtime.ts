@@ -1,4 +1,6 @@
 import { createInterface } from "node:readline/promises";
+import { launcher, profilePath } from "../agent/pilot-profile.js";
+import { pilotMcp } from "./pilot-mcp.js";
 import { createRequire } from "node:module";
 import { stdin, stdout, stderr, env } from "node:process";
 import type { CanonicalPath } from "../../domain/index.js";
@@ -31,7 +33,7 @@ import {
   ProjectEvidenceStackAnalyzer,
   createSessionOrchestrator,
 } from "../../application/session/orchestrator.js";
-import { createChangePlanner, ImmutableApprovalPolicy } from "../../domain/index.js";
+import { asSafeProjectPath, createChangePlanner, ImmutableApprovalPolicy } from "../../domain/index.js";
 import { createInteractiveUserInteraction, runCli, type CliDependencies, type CliInteractionPreferences } from "../../cli/index.js";
 import type { CliTerminal } from "../../cli/terminal.js";
 import type { UserInteraction } from "../../application/session/contracts.js";
@@ -92,7 +94,15 @@ export const createDefaultCliDependencies = (): { readonly terminal: NodeCliTerm
   const session = createSessionOrchestrator({
     projectGateway,
     stackAnalyzer,
-    componentDefinitions: createBuiltinAgentComponents(),
+    projectComponents: async (root) => {
+      const fs = createRootFileSystem(root);
+      const components = createBuiltinAgentComponents();
+      for (const path of [launcher, profilePath]) {
+        const file = asSafeProjectPath(path);
+        if (file.ok && (await fs.exists(file.value))) return components.filter((c) => c.id !== "mcp.chrome-devtools");
+      }
+      return components;
+    },
     planner: createChangePlanner(),
     approvalPolicy: new ImmutableApprovalPolicy(),
     projectionFactory: (root, agents) => {
@@ -166,6 +176,17 @@ export const createDefaultCliDependencies = (): { readonly terminal: NodeCliTerm
 };
 
 export const runNodeCli = async (args: readonly string[] = process.argv.slice(2)): Promise<void> => {
+  if (args[0] === "mcp") {
+    try {
+      const result = await pilotMcp(args.slice(1));
+      stdout.write(JSON.stringify(result) + "\n");
+      process.exitCode = args.includes("--check") && "status" in result && result.status === "pending" ? 1 : 0;
+    } catch (error) {
+      stderr.write((error instanceof Error ? error.message : "Error MCP") + "\n");
+      process.exitCode = 2;
+    }
+    return;
+  }
   const { terminal, dependencies } = createDefaultCliDependencies();
   try {
     process.exitCode = await runCli(args, dependencies);

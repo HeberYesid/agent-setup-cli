@@ -1,0 +1,108 @@
+import { mkdtemp, mkdir, readFile, writeFile, readdir, rm, rename } from "node:fs/promises";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { it, expect, afterEach } from "vitest";
+import { pilotMcp } from "../src/infrastructure/process/pilot-mcp.js";
+import { launcher, profilePath } from "../src/infrastructure/agent/pilot-profile.js";
+
+const roots: string[] = [];
+afterEach(async () => {
+  for (const root of roots.splice(0)) await rm(root, { force: true, recursive: true });
+});
+const chrome = { command: "node", args: [launcher] };
+async function fixture() {
+  const root = await mkdtemp(join(tmpdir(), "mcp piloto "));
+  roots.push(root);
+  await mkdir(join(root, "scripts"));
+  await mkdir(join(root, ".codex"));
+  await writeFile(join(root, "package.json"), JSON.stringify({ devDependencies: { "chrome-devtools-mcp": "1.17.0" } }));
+  await writeFile(
+    join(root, launcher),
+    [
+      "import { createRequire } from 'node:module'",
+      "import { pathToFileURL } from 'node:url'",
+      "const require = createRequire(import.meta.url)",
+      "const pkg = require('../node_modules/chrome-devtools-mcp/package.json')",
+      "const entry = require.resolve('../node_modules/chrome-devtools-mcp/' + pkg.bin['chrome-devtools-mcp'])",
+      "process.argv = [process.execPath, entry, '--isolated', '--no-usage-statistics', '--no-performance-crux']",
+      "await import(pathToFileURL(entry).href)",
+    ].join("\r\n"),
+  );
+  const claude = JSON.stringify({ mcpServers: { chrome_devtools: chrome, manual: { type: "http", url: "https://example.org/mcp" } } });
+  await writeFile(join(root, ".mcp.json"), claude);
+  const toml = join(root, ".codex/config.toml");
+  const original = [
+    "# personal",
+    "# BEGIN piloto-ai MCP",
+    "# Generado desde .mcp.json por scripts/mcp-sync.mjs",
+    "",
+    "[mcp_servers.chrome_devtools]",
+    'command = "node"',
+    "args = " + JSON.stringify([join(root, launcher)]),
+    "startup_timeout_sec = 60",
+    "",
+    "# END piloto-ai MCP",
+    "# fin",
+    "",
+  ].join("\r\n");
+  await writeFile(toml, original);
+  const args = ["--path", root, "--agents", "codex,kiro,opencode,claude-code"];
+  return { root, args, original, toml, claude };
+}
+async function preview(args: string[]) {
+  const plan = await pilotMcp(args);
+  if (!("fingerprint" in plan)) throw new Error("Missing preview");
+  return plan;
+}
+it("previews, migrates a single Chrome through the transaction engine and stays current after reapplying", async () => {
+  const { args, original, toml, root, claude } = await fixture();
+  const before = await readdir(root);
+  const plan = await preview(args);
+  expect(await readdir(root)).toEqual(before);
+  expect(await readFile(toml, "utf8")).toBe(original);
+  expect(plan.files).toHaveLength(4);
+  expect(await pilotMcp([...args, "--apply", plan.fingerprint])).toMatchObject({ status: "applied" });
+  const updated = await readFile(toml, "utf8");
+  expect(updated.match(/\[mcp_servers\./g)).toHaveLength(1);
+  expect(updated).toContain("startup_timeout_sec = 60");
+  expect(updated.startsWith("# personal\r\n")).toBe(true);
+  expect(updated.endsWith("# fin\r\n")).toBe(true);
+  expect(await readFile(join(root, ".mcp.json"), "utf8")).toBe(claude);
+  expect(await readFile(join(root, profilePath), "utf8")).not.toContain(root);
+  expect(await pilotMcp(["--path", root, "--check"])).toMatchObject({ status: "current", files: [] });
+  const moved = root + " moved";
+  await rename(root, moved);
+  roots.push(moved);
+  const next = await preview(["--path", moved]);
+  expect(next.files).toEqual([{ destination: ".codex/config.toml", action: "modify" }]);
+});
+it("rejects changed input after consent and leaves manual edits alone", async () => {
+  const { args, toml, original, root } = await fixture();
+  const plan = await preview(args);
+  await writeFile(toml, original + "# user");
+  await expect(pilotMcp([...args, "--apply", plan.fingerprint])).rejects.toThrow(/cambió/);
+  expect(await readFile(toml, "utf8")).toBe(original + "# user");
+  expect(await readdir(root)).not.toContain(".ai");
+});
+it.each(["[mcp_servers.chrome-devtools]", "[mcp_servers.'chrome_devtools']", "# BEGIN piloto-ai MCP"])(
+  "blocks conflicting TOML %s",
+  async (extra) => {
+    const { args, toml, original } = await fixture();
+    await writeFile(toml, original + extra);
+    await expect(pilotMcp(args)).rejects.toThrow(/ambigua/);
+  },
+);
+it("rejects duplicate aliases and modified launchers", async () => {
+  const { root, args } = await fixture();
+  await writeFile(join(root, ".mcp.json"), JSON.stringify({ mcpServers: { chrome_devtools: chrome, "chrome-devtools": chrome } }));
+  await expect(pilotMcp(args)).rejects.toThrow(/ambiguo/);
+  await writeFile(join(root, launcher), "throw new Error()");
+  await expect(pilotMcp(args)).rejects.toThrow(/lanzador/);
+});
+it("exports T3 only and does not infer a harness", async () => {
+  const { root } = await fixture();
+  const args = ["--path", root];
+  await expect(pilotMcp(args)).rejects.toThrow(/--agents/);
+  expect(await pilotMcp([...args, "--t3"])).toEqual({ mcpServers: { chrome_devtools: { command: "node", args: [join(root, launcher)] } } });
+  expect(await readdir(root)).not.toContain(".ai");
+});
