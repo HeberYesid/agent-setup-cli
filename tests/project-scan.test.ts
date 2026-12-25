@@ -89,7 +89,7 @@ describe("evidence parsing and detector registry", () => {
     if (!path.ok) return;
     const parsed = parseRecognizedEvidence(
       path.value,
-      new TextEncoder().encode(JSON.stringify({ dependencies: { react: "18", vitest: "1" } })),
+      new TextEncoder().encode(JSON.stringify({ packageManager: "npm@11.0.0", dependencies: { react: "18", vitest: "1" } })),
     );
     expect(parsed.ok).toBe(true);
     if (!parsed.ok) return;
@@ -102,6 +102,34 @@ describe("evidence parsing and detector registry", () => {
 });
 
 describe("project analysis fixtures and reports", () => {
+  it.each([
+    ["bun.lock", "bun"],
+    ["bun.lockb", "bun"],
+    ["npm-shrinkwrap.json", "npm"],
+    ["yarn.lock", undefined],
+  ] as const)("detects only supported manager evidence in %s", async (filename, id) => {
+    const root = await mkdtemp(join(tmpdir(), "manager-"));
+    roots.push(root);
+    await writeFile(
+      join(root, filename),
+      filename === "bun.lockb" ? Buffer.from([0, 255, 1]) : filename === "bun.lock" ? '{ "lockfileVersion": 1, }' : "{}",
+    );
+    const canonical = asCanonicalPath(root);
+    if (!canonical.ok) throw new Error(canonical.error.message);
+    const result = await analyzeFixture(canonical.value);
+    expect(result.claims.filter((c) => c.category === "package-manager").map((c) => c.id)).toEqual(id ? [id] : []);
+  });
+  it("keeps an explicit manifest and incompatible lockfile in conflict", async () => {
+    const root = await mkdtemp(join(tmpdir(), "manager-"));
+    roots.push(root);
+    await writeFile(join(root, "package.json"), JSON.stringify({ packageManager: "pnpm@11.5.2" }));
+    await writeFile(join(root, "package-lock.json"), "{}");
+    const canonical = asCanonicalPath(root);
+    if (!canonical.ok) throw new Error(canonical.error.message);
+    const result = await analyzeFixture(canonical.value);
+    expect(aggregateDetections(result.claims).conflicts[0]?.candidates.map((c) => c.id)).toEqual(["npm", "pnpm"]);
+  });
+
   it("analyzes a valid fixture and exposes every detected evidence reference", async () => {
     const root = await mkdtemp(join(tmpdir(), "auto-ai-setup-valid-fixture-"));
     roots.push(root);
@@ -110,6 +138,7 @@ describe("project analysis fixtures and reports", () => {
       join(root, "package.json"),
       JSON.stringify({
         name: "valid-fixture",
+        packageManager: "npm@11.0.0",
         dependencies: { react: "18.3.0", "@playwright/test": "1.0.0" },
         devDependencies: { vitest: "2.0.0" },
       }),

@@ -1,3 +1,4 @@
+import { packageManagerLocks } from "./package-managers.js";
 import type { EvidenceError, Result } from "../shared/types.js";
 import { err, ok } from "../shared/types.js";
 import type { EvidenceFormat, EvidenceParseOptions, ParsedEvidence } from "./models.js";
@@ -18,7 +19,7 @@ const jsonNames = new Set([
 ]);
 const tomlNames = new Set(["pyproject.toml", "poetry.lock", "uv.lock", "config.toml"]);
 const yamlNames = new Set(["pnpm-lock.yaml", "pnpm-workspace.yaml", "docker-compose.yml", "docker-compose.yaml"]);
-const lockNames = new Set(["yarn.lock", "gemfile", "gemfile.lock", "requirements.txt", "poetry.lock", "uv.lock"]);
+const lockNames = new Set([...packageManagerLocks, "gemfile", "gemfile.lock", "requirements.txt", "poetry.lock", "uv.lock"]);
 const sourceExtensions = new Set([".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts", ".py", ".rb", ".php", ".prisma"]);
 
 export const formatForPath = (path: string): EvidenceFormat | undefined => {
@@ -28,8 +29,8 @@ export const formatForPath = (path: string): EvidenceFormat | undefined => {
   if (tomlNames.has(name)) return "toml";
   if (name === ".prettierrc") return "json";
   if (yamlNames.has(name) || extension === ".yml" || extension === ".yaml") return "yaml";
-  if (lockNames.has(name) || name.endsWith(".lock")) return "lockfile";
   if (jsonNames.has(name) || extension === ".json") return "json";
+  if (lockNames.has(name) || name.endsWith(".lock")) return "lockfile";
   return undefined;
 };
 
@@ -44,7 +45,9 @@ export const parseRecognizedEvidence = (
   if (format === undefined) return invalid(path, "1:1", "El formato no está reconocido");
   const maxBytes = options.maxBytes as number | undefined;
   if (maxBytes !== undefined && source.byteLength > maxBytes) return invalid(path, "1:1", "El archivo supera el límite permitido");
-  if (format === "source-extension") {
+  // Bun locks are JSONC or binary. Only their names are evidence, never parse them as YAML.
+  const filename = path.split("/").pop()?.toLowerCase();
+  if (format === "source-extension" || (format === "lockfile" && (filename === "bun.lock" || filename === "bun.lockb"))) {
     return ok({ path, format, source: source.slice(), location: "1:1", validSyntax: true, validSchema: true });
   }
   const text = new TextDecoder("utf-8", { fatal: false }).decode(source);
@@ -114,6 +117,8 @@ const validateSchema = (text: string, path: string, format: EvidenceFormat): Res
     }
     if (record.name !== undefined && typeof record.name !== "string")
       return err({ location: "1:1", message: "El campo name debe ser texto" });
+    if (record.packageManager !== undefined && typeof record.packageManager !== "string")
+      return err({ location: "1:1", message: "El campo packageManager debe ser texto" });
     if (record.type !== undefined && typeof record.type !== "string")
       return err({ location: "1:1", message: "El campo type debe ser texto" });
   }

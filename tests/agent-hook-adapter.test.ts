@@ -155,7 +155,13 @@ describe("builtin component catalog", () => {
     const gated = builtinAgentComponents.filter(
       (definition) => definition.id.startsWith("rule.package-manager.") || definition.id.startsWith("rule.testing."),
     );
-    expect(gated.length).toBeGreaterThanOrEqual(6);
+    expect(gated.map((rule) => rule.id).sort()).toEqual([
+      "rule.package-manager.bun",
+      "rule.package-manager.npm",
+      "rule.package-manager.pnpm",
+      "rule.testing.jest",
+      "rule.testing.vitest",
+    ]);
     expect(gated.every((definition) => definition.compatibility.op === "stack")).toBe(true);
   });
 });

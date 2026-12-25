@@ -1,13 +1,14 @@
+import { packageManagers, packageManagerLocks } from "./package-managers.js";
 import type { StackDetectorRegistry } from "../shared/ports.js";
 import type { SafeProjectPath } from "../shared/types.js";
 import type { DetectionClaim, FilePattern, ParsedEvidence, StackCategory, StackDetector, StackEvidence } from "./models.js";
 
 const packageFiles: readonly FilePattern[] = [
   { pattern: "package.json", format: "json" },
-  { pattern: "package-lock.json", format: "lockfile" },
-  { pattern: "pnpm-lock.yaml", format: "yaml" },
-  { pattern: "yarn.lock", format: "lockfile" },
-  { pattern: "bun.lockb", format: "lockfile" },
+  ...Array.from(packageManagerLocks, (pattern): FilePattern => ({
+    pattern,
+    format: pattern.endsWith(".json") ? "json" : pattern.endsWith(".yaml") ? "yaml" : "lockfile",
+  })),
 ];
 const pythonFiles: readonly FilePattern[] = [
   { pattern: "pyproject.toml", format: "toml" },
@@ -80,11 +81,11 @@ const packageManagerDetector = (
     if (!valid(file)) return [];
     const name = file.path.split("/").pop()?.toLowerCase() ?? "";
     const lockfile = names.includes(name);
-    // `package.json` is only a hint: it exists in every Node project regardless of the manager, so
-    // it yields a derived claim that a real lockfile supersedes.
-    const manifestHint = name === "package.json" && id === "npm";
-    if (!lockfile && !manifestHint) return [];
-    return [claim("package-manager", id, manager, lockfile ? "explicit" : "derived", file, name, `package-manager.${id}`)];
+    const declared = name === "package.json" ? json(file)?.packageManager : undefined;
+    const matchesManager =
+      typeof declared === "string" && (declared === id || (declared.startsWith(id + "@") && declared.length > id.length + 1));
+    if (!lockfile && !matchesManager) return [];
+    return [claim("package-manager", id, manager, "explicit", file, lockfile ? name : "packageManager=" + id, "package-manager." + id)];
   },
 });
 
@@ -160,10 +161,7 @@ const detectors: readonly StackDetector[] = [
   languageDetector("python", "Python", [".py"], [...sourcePatterns([".py"]), ...pythonFiles]),
   languageDetector("ruby", "Ruby", [".rb"], [...sourcePatterns([".rb"]), ...rubyFiles]),
   languageDetector("php", "PHP", [".php"], [...sourcePatterns([".php"]), ...phpFiles]),
-  packageManagerDetector("npm", packageFiles, "npm", ["package-lock.json"]),
-  packageManagerDetector("pnpm", packageFiles, "pnpm", ["pnpm-lock.yaml"]),
-  packageManagerDetector("yarn", packageFiles, "Yarn", ["yarn.lock"]),
-  packageManagerDetector("bun", packageFiles, "Bun", ["bun.lockb"]),
+  ...packageManagers.map((manager) => packageManagerDetector(manager.id, packageFiles, manager.label, manager.locks)),
   packageManagerDetector("pip", pythonFiles, "pip", ["requirements.txt"]),
   packageManagerDetector("poetry", pythonFiles, "Poetry", ["poetry.lock"]),
   packageManagerDetector("uv", pythonFiles, "uv", ["uv.lock"]),

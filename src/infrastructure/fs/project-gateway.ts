@@ -1,3 +1,4 @@
+import { packageManagerLocks } from "../../domain/project/package-managers.js";
 import { randomUUID } from "node:crypto";
 import { extname, join, relative, resolve, sep } from "node:path";
 import { readdir, lstat, realpath, readFile, stat as statPath, unlink, writeFile } from "node:fs/promises";
@@ -288,11 +289,7 @@ const isRecognizedEvidence = (relativePath: string): boolean => {
   return (
     RECOGNIZED_SOURCE_EXTENSIONS.has(extension) ||
     name === "package.json" ||
-    name === "package-lock.json" ||
-    name === "pnpm-lock.yaml" ||
-    name === "yarn.lock" ||
-    name === "bun.lock" ||
-    name === "bun.lockb" ||
+    packageManagerLocks.has(name) ||
     name === "pyproject.toml" ||
     name === "poetry.lock" ||
     name === "uv.lock" ||

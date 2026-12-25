@@ -140,12 +140,10 @@ export class InteractiveUserInteraction implements UserInteraction {
       );
       this.terminal.write(`      ${this.style.dim(`configura: ${supported.join(", ") || "nada en esta fase"}`)}`);
     });
-    const defaults = view.detected.length > 0 ? view.detected : view.candidates;
+    const defaults = view.detected;
     this.terminal.write(this.style.dim("  Escribe los números o los ids, separados por comas. `todos` o `*` selecciona todos."));
     this.terminal.write(
-      this.style.dim(
-        `  Enter usa ${view.detected.length > 0 ? "los agentes detectados" : "todos los agentes"}: ${defaults.join(", ")}. Escribe \`ninguno\` para no configurar nada.`,
-      ),
+      this.style.dim(`  Enter conserva los agentes detectados o ninguno si no hay indicios. Escribe \`ninguno\` para no configurar nada.`),
     );
     while (true) {
       const answer = await this.terminal.question("  Agentes a configurar: ");

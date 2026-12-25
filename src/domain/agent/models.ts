@@ -5,9 +5,7 @@ import type { ComponentType } from "../planning/models.js";
  * needs a documented, verified native configuration surface, so adding an agent is an explicit
  * decision and never an accident.
  */
-export type AgentId = "kiro" | "claude-code" | "codex" | "opencode";
-
-export const AGENT_IDS: readonly AgentId[] = ["kiro", "claude-code", "codex", "opencode"];
+export type AgentId = keyof typeof AGENT_DESCRIPTORS;
 
 /**
  * Support state of one component type for one agent.
@@ -25,8 +23,8 @@ export interface AgentCapability {
   readonly note?: string;
 }
 
-export interface AgentDescriptor {
-  readonly id: AgentId;
+export interface AgentDescriptor<Id extends string = AgentId> {
+  readonly id: Id;
   readonly label: string;
   /** Official documentation used to derive the destinations below. */
   readonly docs: string;
@@ -43,7 +41,7 @@ const external: AgentCapability = {
   note: "Las Skills se seleccionan e instalan en la TUI oficial `npx autoskills`; auto-ai-setup no las posee.",
 };
 
-export const AGENT_DESCRIPTORS: Readonly<Record<AgentId, AgentDescriptor>> = {
+export const AGENT_DESCRIPTORS = {
   kiro: {
     id: "kiro",
     label: "Kiro",
@@ -102,7 +100,9 @@ export const AGENT_DESCRIPTORS: Readonly<Record<AgentId, AgentDescriptor>> = {
       },
     },
   },
-};
+} as const satisfies Readonly<Record<string, AgentDescriptor<string>>>;
+
+export const AGENT_IDS: readonly AgentId[] = Object.freeze(Object.keys(AGENT_DESCRIPTORS) as AgentId[]);
 
 /**
  * Agents recognised by name but not configurable yet. They are recorded so the roadmap is explicit

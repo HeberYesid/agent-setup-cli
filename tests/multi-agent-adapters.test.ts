@@ -28,6 +28,8 @@ import {
   createClaudeCodeHookAdapter,
   createClaudeCodeMcpAdapter,
   createClaudeRulesAdapter,
+  createSharedAgentsRuleAdapter,
+  builtinAgentComponents,
   createCodexHookAdapter,
   createCodexMcpAdapter,
   createFixedAgentTargetResolver,
@@ -133,7 +135,10 @@ describe("agent support matrix", () => {
   });
 
   it("keeps Skills external for every agent and records the deferred surfaces", () => {
-    for (const agent of AGENT_IDS) expect(agentCapability(agent, "skill").status).toBe("external");
+    for (const agent of AGENT_IDS) {
+      expect(AGENT_DESCRIPTORS[agent].id).toBe(agent);
+      expect(agentCapability(agent, "skill").status).toBe("external");
+    }
     expect(agentsSupporting("mcp-server")).toEqual(["kiro", "claude-code", "codex", "opencode"]);
     expect(agentCapability("codex", "agent-command").status).toBe("deferred");
     expect(agentCapability("opencode", "agent-hook").status).toBe("deferred");
@@ -142,6 +147,24 @@ describe("agent support matrix", () => {
 });
 
 describe("agent target detection", () => {
+  for (const agent of ["codex", "claude-code"] as const) {
+    it.each(["npm", "pnpm", "bun"])("generates only " + agent + " rules for %s", async (manager) => {
+      const fileSystem = new FakeFileSystem();
+      const targets = only(agent);
+      const selected = builtinAgentComponents.find((c) => c.id === "rule.package-manager." + manager) as AgentRuleComponentDefinition;
+      const operations = (
+        await Promise.all(
+          [createSharedAgentsRuleAdapter(fileSystem, targets), createClaudeRulesAdapter(fileSystem, targets)].map((adapter) =>
+            adapter.proposeAll(ctx, [selected]),
+          ),
+        )
+      ).flat();
+      expect(operations).toHaveLength(1);
+      expect(operations[0]?.destination).toBe(agent === "codex" ? "AGENTS.md" : "CLAUDE.md");
+      expect(operations[0]?.content).toContain(manager + " run <script>");
+    });
+  }
+
   it("targets only the agents whose footprint the project already has", async () => {
     const fileSystem = new FakeFileSystem();
     fileSystem.seed(CLAUDE_RULES_PATH, "# rules\n");
@@ -149,9 +172,9 @@ describe("agent target detection", () => {
     expect([...targets]).toEqual(["claude-code"]);
   });
 
-  it("targets every supported agent when the project has no agent footprint", async () => {
+  it("targets no agent when the project has no agent footprint", async () => {
     const targets = await createAgentTargetResolver(new FakeFileSystem()).targets();
-    expect([...targets].sort()).toEqual([...AGENT_IDS].sort());
+    expect(targets.size).toBe(0);
   });
 });
 

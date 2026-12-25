@@ -19,3 +19,4 @@ export * from "./project/models.js";
 export * from "./project/stack.js";
 export * from "./shared/ports.js";
 export * from "./shared/types.js";
+export * from "./project/package-managers.js";

@@ -5,9 +5,7 @@ import { AGENT_IDS, agentFootprints, agentSupports, asSafeProjectPath } from "..
  * Decides which agents a run configures.
  *
  * An agent is targeted when the project already carries one of its documented footprints, so a run
- * never invents configuration for an agent the team does not use. When the project carries no
- * footprint at all — the new-project case — every supported agent is targeted, because there is no
- * evidence to narrow the set and the change plan still lists every destination for approval.
+ * never invents configuration for an agent the team does not use. With no evidence, only an explicit selection may add targets.
  *
  * The resolution is computed once per projection and memoized: adapters ask for it repeatedly and
  * the answer must be identical for every adapter in the same run, otherwise the plan would not be
@@ -25,7 +23,7 @@ export class DetectedAgentTargetResolver implements AgentTargetResolver {
 
   public constructor(
     private readonly fileSystem: FileSystemPort,
-    private readonly fallback: readonly AgentId[] = AGENT_IDS,
+    private readonly fallback: readonly AgentId[] = [],
   ) {}
 
   public targets(): Promise<ReadonlySet<AgentId>> {

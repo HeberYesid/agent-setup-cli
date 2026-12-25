@@ -42,7 +42,7 @@ Configurar un proyecto nuevo para trabajar con agentes de IA es un proceso manua
 | Hooks            | `.kiro/hooks/<id>.json`           | `.claude/settings.json`    | `.codex/hooks.json`  | fase posterior               |
 | Skills           | TUI externa `npx autoskills`      | TUI externa                | TUI externa          | TUI externa                  |
 
-Se configuran los agentes cuya huella ya está en el proyecto (`.kiro/`, `.claude/`, `.codex/`, `opencode.json`…) y los cuatro cuando no hay ninguna.
+Se configuran los agentes cuya huella ya está en el proyecto (`.kiro/`, `.claude/`, `.codex/`, `opencode.json`…) y ninguno cuando faltan indicios. Usa --agents para elegir destinos. La detección del gestor (npm, pnpm o Bun) usa el campo packageManager o el lockfile y es independiente de los agentes.
 
 **`auto-ai-setup` convierte esa preparación en un flujo local y explicable:**
 

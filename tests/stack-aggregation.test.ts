@@ -69,7 +69,7 @@ describe("stack aggregation and views", () => {
     const registry = new DefaultStackDetectorRegistry();
     const claims = registry.find(path.value).flatMap((detector) => detector.detect(parsed.value));
     const analysis = aggregateDetections(claims, { analyzedFileCount: 1, analyzedBytes: 64, elapsedMs: 3 });
-    expect(analysis.items.map((item) => item.id)).toEqual(["javascript", "typescript", "npm", "framework.react", "tool.vitest"]);
+    expect(analysis.items.map((item) => item.id)).toEqual(["javascript", "typescript", "framework.react", "tool.vitest"]);
     expect(analysis.items.every((item) => item.evidence.length > 0)).toBe(true);
     expect(analysis.withinPerformanceProfile).toBe(true);
   });
@@ -179,7 +179,7 @@ describe("stack aggregation and views", () => {
       ...detect("package-lock.json", '{"lockfileVersion":3}'),
       ...detect("pnpm-lock.yaml", "lockfileVersion: 9.0\n"),
     ]);
-    expect(manifestOnly.items.filter((item) => item.category === "package-manager").map((item) => item.id)).toEqual(["npm"]);
+    expect(manifestOnly.items.filter((item) => item.category === "package-manager")).toEqual([]);
     expect(manifestOnly.conflicts).toHaveLength(0);
     expect(withPnpmLock.items.filter((item) => item.category === "package-manager").map((item) => item.id)).toEqual(["pnpm"]);
     expect(withPnpmLock.conflicts).toHaveLength(0);
