@@ -501,16 +501,14 @@ export class PersistentTransactionEngine implements TransactionEngine {
     const errors: string[] = [];
     const manualReviewPaths: SafeProjectPath[] = [];
     for (const entry of [...journal.entries].reverse()) {
-      if (entry.status === "pending" && !entry.prior.existed) {
-        if (!(await this.fileSystem.exists(entry.destination))) continue;
-        const current = digest(await this.fileSystem.read(entry.destination));
-        if (entry.desiredDigest.length === 0 || current !== entry.desiredDigest) {
-          errors.push(`Unclassified artifact requires review at ${entry.destination}`);
-          manualReviewPaths.push(entry.destination);
+      try {
+        const present = await this.fileSystem.exists(entry.destination);
+        const actual = present ? digest(await this.fileSystem.read(entry.destination)) : undefined;
+        if (entry.prior.existed ? actual === entry.prior.digest : !present) {
+          restored.push(entry.operationId);
           continue;
         }
-      }
-      try {
+        if (actual !== entry.desiredDigest) throw new Error("Cambio posterior, revisar " + entry.destination);
         if (entry.prior.existed) {
           const backupExists = await this.fileSystem.exists(entry.prior.backupPath);
           if (!backupExists) throw new Error(`Backup is missing for ${entry.destination}`);

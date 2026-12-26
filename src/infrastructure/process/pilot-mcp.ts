@@ -1,3 +1,4 @@
+import { migrateLegacy } from "./pilot-migration.js";
 import { createHash, randomUUID } from "node:crypto";
 import { realpath } from "node:fs/promises";
 import { join } from "node:path";
@@ -100,6 +101,7 @@ export async function pilotMcp(args: readonly string[]) {
     const after = target.render({ path: checkedPath(target.path), format: "json", text: before ?? "" }, server);
     propose(target.path, before, after);
   }
+  await migrateLegacy(read, propose);
   const files = changes.map(({ destination, action }) => ({ destination, action }));
   const fingerprint = digest(JSON.stringify({ root, agents, id, inputs: [...inputs], changes }));
   const preview = { agents, server: id, launcher, files, fingerprint };

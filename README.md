@@ -116,7 +116,7 @@ node dist/cli/bin.js mcp --path $destino --t3
 - La primera importación toma únicamente el Chrome local de `.mcp.json`. El manifiesto `.ai/project.json` guarda la selección portable. Se pueden añadir destinos, sin retirar otros automáticamente. Kiro y OpenCode usan los identificadores `kiro` y `opencode`.
 - Codex conserva el tiempo de arranque de 60 segundos y resuelve la ruta absoluta en cada copia. Mantén esa configuración local fuera del control de versiones. Tras mover el proyecto, genera otra vista previa y aprueba el cambio de ruta.
 - `--check` devuelve 0 si está sincronizado, 1 si quedan cambios y 2 ante un error. `--t3` solo imprime la definición local. No registra ni inicia servidores.
-- El comando normal omite la receta alternativa de Chrome cuando detecta el lanzador o el manifiesto. Los scripts antiguos de sincronización del piloto todavía esperan sus marcadores originales. Después de importar, usa este subcomando en la copia. La sustitución de esos scripts se realizará en la siguiente fase.
+- Si existe el sincronizador del piloto, la misma transacción sustituye las versiones reconocidas de los scripts, pruebas y setup-project. Instala primero la versión privada local del motor. El acceso ai:mcp:sync muestra la vista previa y requiere --apply con su huella para escribir. Conserva una copia externa para deshacer una operación completada. Una recuperación incompleta conserva el diario si hay ediciones posteriores.
 
 ## Inicio rápido
 

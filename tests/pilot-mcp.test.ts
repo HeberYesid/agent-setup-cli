@@ -28,7 +28,12 @@ async function fixture() {
       "await import(pathToFileURL(entry).href)",
     ].join("\r\n"),
   );
-  const claude = JSON.stringify({ mcpServers: { chrome_devtools: chrome, manual: { type: "http", url: "https://example.org/mcp" } } });
+  const claude = JSON.stringify({
+    mcpServers: {
+      chrome_devtools: chrome,
+      manual: { type: "http", url: "https://example.org/mcp", headers: { custom: "manual" }, env: { MODE: "test" } },
+    },
+  });
   await writeFile(join(root, ".mcp.json"), claude);
   const toml = join(root, ".codex/config.toml");
   const original = [
@@ -105,4 +110,11 @@ it("exports T3 only and does not infer a harness", async () => {
   await expect(pilotMcp(args)).rejects.toThrow(/--agents/);
   expect(await pilotMcp([...args, "--t3"])).toEqual({ mcpServers: { chrome_devtools: { command: "node", args: [join(root, launcher)] } } });
   expect(await readdir(root)).not.toContain(".ai");
+});
+
+it("bloquea un escritor del piloto modificado antes de tocar el TOML", async () => {
+  const { root, args, toml, original } = await fixture();
+  await writeFile(join(root, "scripts/mcp-sync.mjs"), "// manual");
+  await expect(pilotMcp(args)).rejects.toThrow(/personalizado/);
+  expect(await readFile(toml, "utf8")).toBe(original);
 });

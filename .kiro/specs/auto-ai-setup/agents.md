@@ -66,3 +66,7 @@ Referencias oficiales: [Kiro](https://kiro.dev/docs/), [Claude Code](https://doc
 También quedan para fases posteriores los comandos slash de Codex (sus custom prompts están deprecados y viven fuera del proyecto; su reemplazo son Skills) y los hooks de OpenCode (requieren generar plugins JavaScript/TypeScript ejecutables, algo que este CLI no hace).
 
 Las Skills siguen siendo externas para todos los agentes: se seleccionan e instalan en la TUI oficial `npx autoskills`, fuera del plan, la transacción, el rollback y las garantías de idempotencia de `auto-ai-setup`.
+
+## Enmienda local de consolidación (requisitos 6 a 10 y 15)
+
+Migrar únicamente archivos conocidos del piloto y detenerse ante variantes. Las entradas antiguas delegan al motor local fijado. La recuperación compara contenido previo y aplicado antes de restaurar. El diagnóstico local y la revisión de versiones y skills son independientes de instalar, autenticar o activar. La metodología opcional conserva el catálogo e historial y comparte un bloque de instrucciones por destino. Distribución privada en copias con recursos autorizados, sin publicar ni registrar T3.
