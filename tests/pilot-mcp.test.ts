@@ -178,3 +178,21 @@ it("rechaza opciones incompatibles y configuraciones no reconocidas", async () =
   await writeFile(join(root, "package.json"), "{}");
   await expect(pilotMcp(args)).rejects.toThrow(/dependencia/);
 });
+
+it("rechaza señales incompatibles en la raíz de un monorepo sin modificar el consumidor", async () => {
+  const { root, args, toml, original } = await fixture();
+  const manifest = JSON.stringify({
+    workspaces: ["packages/*"],
+    packageManager: "pnpm@11.15.1",
+    scripts: { "ai:update": "manual" },
+    devDependencies: { "chrome-devtools-mcp": "1.17.0" },
+  });
+  await writeFile(join(root, "package.json"), manifest);
+  await writeFile(join(root, "scripts/mcp-sync.mjs"), "manual");
+  await writeFile(join(root, "bun.lockb"), new Uint8Array([255, 254]));
+  await expect(pilotMcp(args)).rejects.toThrow(/package.json.*bun.lockb/);
+  expect(await readFile(join(root, "package.json"), "utf8")).toBe(manifest);
+  expect([...(await readFile(join(root, "bun.lockb")))]).toEqual([255, 254]);
+  expect(await readFile(toml, "utf8")).toBe(original);
+  expect(await readdir(root)).not.toContain(".ai");
+});

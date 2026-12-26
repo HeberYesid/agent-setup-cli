@@ -1,6 +1,7 @@
+import { agentDescriptor, ruleDestinations } from "../../domain/agent/models.js";
 import { readFile } from "node:fs/promises";
 import { asSafeProjectPath, type AgentId } from "../../domain/index.js";
-import { adaptAgentsDocument, AGENTS_RULES_PATH, CLAUDE_RULES_PATH, KIRO_STEERING_PATH } from "../agent/agents-rules-adapter.js";
+import { adaptAgentsDocument, KIRO_STEERING_PATH } from "../agent/agents-rules-adapter.js";
 const resources = [
   "README.md",
   "docs/adopcion.md",
@@ -17,12 +18,6 @@ const resources = [
   "scripts/review-version.test.mjs",
   "verificar.mjs",
 ];
-const destinations: Record<AgentId, string> = {
-  codex: AGENTS_RULES_PATH,
-  opencode: AGENTS_RULES_PATH,
-  "claude-code": CLAUDE_RULES_PATH,
-  kiro: KIRO_STEERING_PATH,
-};
 export async function methodology(
   agents: AgentId[],
   read: (path: string) => Promise<string | undefined>,
@@ -39,7 +34,7 @@ export async function methodology(
   for (const [path, content] of Object.entries({ "feature_list.json": '{ "features": [] }\n', "progress/history.md": "# Historial\n" })) {
     if ((await read(path)) === undefined) propose(path, undefined, content);
   }
-  for (const path of new Set(agents.map((a) => destinations[a]))) {
+  for (const path of ruleDestinations(agents.map(agentDescriptor))) {
     const safe = asSafeProjectPath(path);
     if (!safe.ok) throw Error("Ruta inválida");
     const before = await read(path);

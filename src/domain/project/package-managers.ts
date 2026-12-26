@@ -43,3 +43,18 @@ export const packageManagers = [
 ] as const satisfies readonly PackageManagerAdapter[];
 export type PackageManagerId = (typeof packageManagers)[number]["id"];
 export const packageManagerLocks: ReadonlySet<string> = new Set(packageManagers.flatMap((manager) => [...manager.locks]));
+
+export function resolveManager(
+  declaration: unknown,
+  locks: ReadonlySet<string>,
+  registry: readonly PackageManagerAdapter[] = packageManagers,
+): PackageManagerAdapter {
+  const declared = String(declaration ?? "").split("@")[0];
+  const matches = registry.filter((m) => m.id === declared || m.locks.some((lock) => locks.has(lock)));
+  const manager = matches[0];
+  if (!manager || matches.length !== 1 || (declared && declared !== manager.id)) {
+    const sources = [...(declared ? ["package.json (packageManager)"] : []), ...locks];
+    throw Error("Gestor ausente, incompatible o ambiguo. Revisa la raíz y las señales de " + (sources.join(", ") || "package.json") + ".");
+  }
+  return manager;
+}

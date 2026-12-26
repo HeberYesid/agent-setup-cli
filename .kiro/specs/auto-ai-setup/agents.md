@@ -70,3 +70,7 @@ Las Skills siguen siendo externas para todos los agentes: se seleccionan e insta
 ## Enmienda local de consolidación (requisitos 6 a 10 y 15)
 
 Migrar únicamente archivos conocidos del piloto y detenerse ante variantes. Las entradas antiguas delegan al motor local fijado. La recuperación compara contenido previo y aplicado antes de restaurar. El diagnóstico local y la revisión de versiones y skills son independientes de instalar, autenticar o activar. La metodología opcional conserva el catálogo e historial y comparte un bloque de instrucciones por destino. Distribución privada en copias con recursos autorizados, sin publicar ni registrar T3.
+
+### Verificación de extensibilidad y ámbito
+
+En la raíz indicada, tanto el diagnóstico como la migración de los accesos del piloto deben rechazar señales incompatibles de gestor antes de cambiar el manifiesto. No se inspeccionan directorios superiores. El plan de metodología deriva los destinos del registro de capacidades y agrupa rutas compartidas. Las pruebas pueden proporcionar descriptores ficticios sin incorporarlos al registro público.

@@ -132,3 +132,13 @@ export const agentCapability = (agent: AgentId, type: ComponentType): AgentCapab
 export const agentSupports = (agent: AgentId, type: ComponentType): boolean => agentCapability(agent, type).status === "supported";
 export const agentsSupporting = (type: ComponentType): readonly AgentId[] => AGENT_IDS.filter((agent) => agentSupports(agent, type));
 export const agentFootprints = (agent: AgentId): readonly string[] => AGENT_DESCRIPTORS[agent].footprints;
+
+export function ruleDestinations(agents: readonly AgentDescriptor<string>[]): ReadonlySet<string> {
+  const paths = new Set<string>();
+  for (const agent of agents) {
+    const rule = agent.capabilities["agent-rule"];
+    if (rule.status !== "supported" || !rule.destination) throw Error("Reglas no disponibles para " + agent.id);
+    paths.add(rule.destination);
+  }
+  return paths;
+}

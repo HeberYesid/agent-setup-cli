@@ -121,3 +121,16 @@ it("devuelve códigos distinguibles para herramientas y metodología", async () 
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+import { resolveManager, packageManagers } from "../src/domain/project/package-managers.js";
+import { ruleDestinations, AGENT_DESCRIPTORS } from "../src/domain/agent/models.js";
+it("admite adaptadores de prueba sin registrar agentes ni gestores en producción", () => {
+  const manager = { ...packageManagers[0], id: "prueba", locks: ["prueba.lock"], run: ["prueba", "run"] };
+  expect(resolveManager(undefined, new Set(["prueba.lock"]), [...packageManagers, manager])).toBe(manager);
+  expect(() => resolveManager(undefined, new Set(["prueba.lock"]))).toThrow();
+  const agent = { ...AGENT_DESCRIPTORS.codex, id: "prueba" };
+  expect([...ruleDestinations([agent, AGENT_DESCRIPTORS.opencode])]).toEqual(["AGENTS.md"]);
+  expect(() => ruleDestinations([{ ...agent, capabilities: { ...agent.capabilities, "agent-rule": { status: "deferred" } } }])).toThrow(
+    /prueba/,
+  );
+});

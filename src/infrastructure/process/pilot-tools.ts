@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { join, relative, isAbsolute } from "node:path";
 import { spawnSync } from "node:child_process";
-import { packageManagers } from "../../domain/project/package-managers.js";
+import { resolveManager, packageManagerLocks } from "../../domain/project/package-managers.js";
 import { parseObject } from "../agent/pilot-profile.js";
 
 const allowed = ["agent-browser", "chrome-devtools-mcp", "ctx7", "supabase", "vercel"];
@@ -21,11 +21,7 @@ export function pilotTools(path: string, action: string, updates: readonly strin
   const deps = pkg.devDependencies;
   if (!Array.isArray(names) || !names.length || new Set(names).size !== names.length || !deps || typeof deps !== "object")
     throw Error("Revisa aiTools y devDependencies.");
-  const declared = String(pkg.packageManager ?? "").split("@")[0];
-  const managers = packageManagers.filter((m) => m.id === declared || m.locks.some((lock) => existsSync(join(root, lock))));
-  const manager = managers[0];
-  if (!manager || managers.length > 1 || (declared && declared !== manager.id))
-    throw Error("Gestor ausente, incompatible o ambiguo. Indica packageManager o conserva un único lockfile.");
+  const manager = resolveManager(pkg.packageManager, new Set([...packageManagerLocks].filter((lock) => existsSync(join(root, lock)))));
   const tools = names.map((name: unknown) => {
     if (typeof name !== "string" || !allowed.includes(name)) throw Error("Herramienta no admitida.");
     const version = (deps as Record<string, unknown>)[name];

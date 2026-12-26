@@ -1,3 +1,4 @@
+import { resolveManager, packageManagerLocks } from "../../domain/project/package-managers.js";
 import { methodology } from "./methodology.js";
 import { migrateLegacy } from "./pilot-migration.js";
 import { createHash, randomUUID } from "node:crypto";
@@ -108,6 +109,21 @@ export async function pilotMcp(args: readonly string[], methodOnly = false) {
       const server = { id, command: "node", args: agent === "codex" ? local.args : [launcher], startupTimeoutSeconds: 60 };
       const after = target.render({ path: checkedPath(target.path), format: "json", text: before ?? "" }, server);
       propose(target.path, before, after);
+    }
+    if (
+      pkg.scripts &&
+      typeof pkg.scripts === "object" &&
+      "ai:update" in pkg.scripts &&
+      (await read("scripts/mcp-sync.mjs")) !== undefined
+    ) {
+      const locks = new Set<string>();
+      for (const lock of packageManagerLocks) {
+        const path = checkedPath(lock);
+        if (!(await fileSystem.validateContained(path)).ok) throw Error("Lockfile inseguro: " + lock);
+        if (await fileSystem.exists(path)) locks.add(lock);
+      }
+      resolveManager(pkg.packageManager, locks);
+      for (const lock of locks) inputs.set(lock, "present");
     }
     await migrateLegacy(read, propose);
     if ((await read("scripts/mcp-sync.mjs")) !== undefined) {
