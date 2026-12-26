@@ -102,6 +102,16 @@ export class FakeFileSystem implements FileSystemPort {
     this.files.set(path, content.slice());
     return ok(undefined);
   }
+
+  async createExclusive(path: SafeProjectPath, content: Uint8Array): Promise<Result<void>> {
+    if (this.files.has(path)) return { ok: false, error: this.ioError("Exclusive file already exists") };
+    this.files.set(path, content.slice());
+    return ok(undefined);
+  }
+
+  async listTransactionJournals(): Promise<readonly SafeProjectPath[]> {
+    return [...this.files.keys()].filter((path) => /^\.auto-ai-setup\/transactions\/[^/]+\/journal\.json$/.test(path)).sort();
+  }
   async remove(path: SafeProjectPath): Promise<Result<void>> {
     const failure = this.failures.error("remove");
     if (failure) return { ok: false, error: this.ioError(failure.message) };

@@ -15,9 +15,9 @@ node dist/cli/bin.js --help
 node dist/cli/bin.js --path . --mode auto --json
 ```
 
-El último comando analiza el directorio actual sin aplicar el plan. Sustituye `.` por la ruta de tu proyecto. La validación crea y elimina un archivo temporal para comprobar los permisos de escritura. El análisis omite dependencias, compilaciones y copias generadas en `.artifacts/`, `.benchmark/` y `.pnpm-store/`.
+El último comando analiza el directorio actual en modo de solo lectura. Sustituye `.` por la ruta de tu proyecto. El análisis omite dependencias, compilaciones y copias generadas en `.artifacts/`, `.benchmark/` y `.pnpm-store/`.
 
-El resumen JSON incluye el estado, el código de salida, avisos, errores y rutas que requieren revisión. Si hay cambios propuestos, la previsualización puede devolver `status: "cancelled"` con `exitCode: 0` porque no concede aprobación automática. Para revisar el plan detallado, abre una sesión en una terminal interactiva.
+Una vista previa correcta devuelve `status: "preview"`. Revisa los recuentos en `counts`, las rutas y diferencias en `changes`, los avisos y los conflictos. `pending` indica trabajo pendiente y `requiresApproval` indica si hay escrituras locales que puedes aprobar con la huella `fingerprint`. Las diferencias pueden estar recortadas y los valores sensibles se ocultan.
 
 ```bash
 node dist/cli/bin.js --path . --mode auto
@@ -26,12 +26,60 @@ node dist/cli/bin.js --path . --mode manual --agents codex,claude-code --verbose
 
 ## Sesión de configuración
 
-En modo `auto` la CLI propone la selección. En `manual` eliges los componentes uno a uno. Ambos modos requieren tu aprobación para aplicar el plan. La huella del plan incluye la identidad y el momento de la ejecución. Solo sirve para aprobar esa sesión.
+En modo `auto` la CLI propone la selección. En `manual` eliges los componentes uno a uno. Ambos modos requieren tu aprobación para aplicar el plan. En automatización, repite el comando con `--apply HUELLA`. Si cambian los archivos relevantes, la selección o el plan, solicita otra vista previa.
 
 - Si omites `--path` o `--mode` en una terminal interactiva, la CLI te los solicita.
 - Con `--non-interactive`, `--json` o cualquiera de los dos flujos redirigidos, indica `--path` y `--mode auto` para previsualizar. El modo manual requiere una terminal interactiva.
 - Usa `--verbose` para ver evidencias y decisiones de compatibilidad. Consulta `--help` para las demás opciones.
 - Las recomendaciones de herramientas no instalan paquetes. La gestión opcional de Skills abre [autoskills](https://github.com/midudev/autoskills) con `npx autoskills`. Requiere autorización independiente, puede usar la red y queda fuera de la reversión local.
+
+### Diagnóstico y sincronización
+
+```bash
+auto-ai-setup doctor --path . --json
+auto-ai-setup diff --path . --agents codex,claude-code --components rule.project-safety,mcp.context7
+auto-ai-setup sync --path . --agents codex,claude-code --components rule.project-safety,mcp.context7 --apply HUELLA
+auto-ai-setup sync --path . --check
+```
+
+`doctor` revisa la configuración local sin ejecutar servidores MCP. Omite `--json` para leer el diagnóstico en la terminal. Devuelve 1 si detecta errores y 2 para una invocación o ruta inválida.
+
+`diff` y `sync` presentan el mismo plan. Sustituye `HUELLA` por la huella revisada. La aplicación guarda la selección en `.ai/project.json` y adapta las reglas, comandos, hooks y servidores MCP a los agentes compatibles. Los argumentos explícitos tienen prioridad sobre la selección guardada. La aprobación por huella conserva los archivos en conflicto. Quitar una selección no elimina archivos existentes. `sync --check` devuelve 1 si queda trabajo pendiente y 0 si todo está al día.
+
+### Perfiles reutilizables
+
+Guarda una selección para varios proyectos. `profile catalog` muestra los identificadores de servidores MCP, reglas, comandos y hooks disponibles.
+
+```bash
+auto-ai-setup profile catalog
+auto-ai-setup profile save backend --agents codex,claude-code --components rule.agents-md-base,rule.project-safety --methodology
+auto-ai-setup profile save ligero --agents codex --exclude mcp.context7
+auto-ai-setup profile list
+auto-ai-setup profile show backend
+auto-ai-setup profile apply backend --path .
+auto-ai-setup profile apply backend --path . --apply HUELLA
+```
+
+El primer `profile apply` presenta el plan en JSON. Revisa los archivos y sustituye `HUELLA` por el valor de `fingerprint` para aprobarlo. Si guardaste la opción `--methodology`, prepara esa parte después de aplicar las reglas. Tiene su propia huella porque puede modificar los mismos archivos.
+
+```bash
+auto-ai-setup profile apply backend --path . --methodology
+auto-ai-setup profile apply backend --path . --methodology --apply HUELLA_METODOLOGIA
+```
+
+Sin `--agents`, la sesión usa la detección del proyecto y la metodología se instala sin modificar reglas de agente. Sin `--components`, la selección es automática y puedes excluir recomendaciones con `--exclude`. Los perfiles guardan preferencias en `~/.auto-ai-setup/profiles` o en la carpeta indicada por `AUTO_AI_SETUP_PROFILES`. No guardan aprobaciones ni rutas del proyecto. El nombre debe ser único y admitir solo letras minúsculas ASCII, números, guiones o guiones bajos, comenzando por letra o número.
+
+### Historial y deshacer
+
+```bash
+auto-ai-setup history --path .
+auto-ai-setup undo --last --path .
+auto-ai-setup undo --last --path . --apply HUELLA
+```
+
+Revisa las restauraciones y eliminaciones propuestas antes de pasar el valor de `fingerprint` a `--apply`. Si hay ediciones posteriores, respaldos dañados o una recuperación pendiente, revisa el diagnóstico antes de continuar. Las operaciones externas de Skills quedan fuera de la restauración local.
+
+El motor conserva por defecto las últimas 20 transacciones. Define `AUTO_AI_SETUP_HISTORY_RETENTION` para cambiar el límite o usa `0` para desactivar la conservación. Los respaldos de `.auto-ai-setup/transactions/` pueden contener configuraciones privadas. Excluye esa carpeta del control de versiones.
 
 ### Recuperación
 

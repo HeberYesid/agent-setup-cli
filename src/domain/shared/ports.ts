@@ -10,7 +10,7 @@ import type {
 } from "../planning/models.js";
 import type { FileDescriptor, ScanPolicy, StackDetector, ConfirmedStack } from "../project/models.js";
 import type { RedactedEvent, LocalEvent } from "../observability/models.js";
-import type { AppError, CanonicalPath, ComponentId, ExitCode, Result, SafeProjectPath, RunId, RunMode } from "./types.js";
+import type { AppError, CanonicalPath, ComponentId, ExitCode, Result, SafeProjectPath, RunId, RunMode, Sha256 } from "./types.js";
 
 export interface SessionOrchestratorPort {
   run(input: SessionInput, ui: UserInteraction): Promise<import("../observability/models.js").ExecutionSummary>;
@@ -26,6 +26,8 @@ export interface SessionInput {
    * user, and only falls back to footprint detection when the interaction cannot ask.
    */
   readonly agents?: readonly import("../agent/models.js").AgentId[];
+  readonly components?: readonly ComponentId[];
+  readonly planRequest?: { readonly check: boolean; readonly fingerprint?: Sha256 };
 }
 
 /** Everything the user needs to choose which agents a run configures. */
@@ -82,7 +84,10 @@ export interface ProjectValidationPort {
 }
 
 export interface ProjectGateway {
-  validateDirectory(path: string): Promise<Result<import("../project/models.js").ValidatedProject, import("./types.js").DirectoryError>>;
+  validateDirectory(
+    path: string,
+    options?: { readonly readOnly?: boolean },
+  ): Promise<Result<import("../project/models.js").ValidatedProject, import("./types.js").DirectoryError>>;
   inventory(root: CanonicalPath, policy: ScanPolicy): AsyncIterable<FileDescriptor>;
   readRecognized(
     path: SafeProjectPath,

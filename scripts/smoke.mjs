@@ -32,7 +32,10 @@ try {
   const tarball = (await readdir(packDestination)).find((entry) => entry.endsWith(".tgz"));
   if (tarball === undefined) throw new Error("pnpm pack did not create a tarball");
 
-  const installStatus = runShell(`pnpm install --ignore-scripts --offline ${quote(join(packDestination, tarball))}`, installDestination);
+  const installStatus = runShell(
+    `pnpm install --ignore-scripts --prefer-offline ${quote(join(packDestination, tarball))}`,
+    installDestination,
+  );
   if (installStatus !== 0) throw new Error(`sandbox installation failed with exit code ${installStatus}`);
 
   const installedPackage = JSON.parse(await readFile(join(installDestination, "node_modules", "auto-ai-setup", "package.json"), "utf8"));
@@ -63,10 +66,49 @@ try {
   const target = join(temporaryRoot, "proyecto externo");
   await mkdir(target);
   const run = (args, status = 0) => {
-    const result = spawnSync(process.execPath, args, { cwd: installDestination, encoding: "utf8" });
+    const result = spawnSync(process.execPath, args, {
+      cwd: installDestination,
+      encoding: "utf8",
+      env: { ...process.env, AUTO_AI_SETUP_PROFILES: join(temporaryRoot, "profiles") },
+    });
     assert.equal(result.status, status, result.stderr);
     return result.stdout;
   };
+  const profileTarget = join(temporaryRoot, "profile project");
+  await mkdir(profileTarget);
+  run([cli, "profile", "save", "base", "--agents", "codex", "--components", "rule.agents-md-base", "--methodology"]);
+  assert.deepEqual(JSON.parse(run([cli, "profile", "list"])), ["base"]);
+  const profileArgs = [cli, "profile", "apply", "base", "--path", profileTarget];
+  const plan = JSON.parse(run(profileArgs));
+  assert.equal(plan.status, "preview");
+  assert.match(plan.fingerprint, /^[a-f0-9]{64}$/);
+  assert.deepEqual(await readdir(profileTarget), []);
+  run([...profileArgs, "--apply", plan.fingerprint]);
+  const rules = join(profileTarget, "AGENTS.md");
+  const initial = await readFile(rules, "utf8");
+  assert.match(initial, /Cómo trabajar en este proyecto/);
+  const method = JSON.parse(run([...profileArgs, "--methodology"]));
+  run([...profileArgs, "--methodology", "--apply", method.fingerprint]);
+  const combined = await readFile(rules, "utf8");
+  assert.match(combined, /metodologia:begin/);
+  const history = JSON.parse(run([cli, "history", "--path", profileTarget]));
+  assert.equal(history.transactions.length, 2);
+  const undo = [cli, "undo", "--last", "--path", profileTarget];
+  const reversal = JSON.parse(run(undo));
+  assert.equal(reversal.status, "preview");
+  assert.equal(await readFile(rules, "utf8"), combined);
+  assert.equal(JSON.parse(run([...undo, "--apply", reversal.fingerprint])).status, "undone");
+  assert.equal(await readFile(rules, "utf8"), initial);
+  run([cli, "profile", "save", "excluded", "--exclude", "rule.agents-md-base"]);
+  const excluded = JSON.parse(run([cli, "profile", "apply", "excluded", "--path", profileTarget]));
+  assert.deepEqual(excluded.components, []);
+  assert.equal(await readFile(rules, "utf8"), initial);
+  assert.match(combined, /Cómo trabajar en este proyecto/);
+  const doctorTarget = join(temporaryRoot, "doctor");
+  await mkdir(join(doctorTarget, ".codex"), { recursive: true });
+  await writeFile(join(doctorTarget, ".codex", "config.toml"), '[mcp_servers.sample]\nurl = "https://example.invalid/mcp"\n');
+  const doctorReport = JSON.parse(run([cli, "doctor", "--path", doctorTarget, "--json"]));
+  assert.deepEqual(doctorReport.mcp, [{ path: ".codex/config.toml", servers: 1 }]);
   const opts = [cli, "methodology", "--path", target, "--agents", "codex,opencode"];
   const preview = JSON.parse(run(opts));
   assert.deepEqual(await readdir(target), []);
@@ -98,6 +140,7 @@ await writeFile(join(root,"uno.md"),"aplicado");
 await writeFile(join(root,"dos.md"),"posterior");
 const engine=new PersistentTransactionEngine({fileSystem:new NodeTransactionalFileSystem(root)});
 const journal={root,runId,phase:"committing",schemaVersion:1,planHash:sha("prueba"),manualReviewPaths:[],entries:["uno.md","dos.md"].map((destination,i)=>({destination,operationId:destination,status:"committed",prior:i?{existed:false}:{existed:true,backupPath,digest:sha("anterior")},desiredDigest:sha("aplicado")}))};
+await writeFile(join(root,base,"journal.json"),JSON.stringify(journal));
 const report=await engine.recover(journal);
 assert.deepEqual(report.manualReviewPaths,["dos.md"]);
 assert.equal(await readFile(join(root,"uno.md"),"utf8"),"anterior");
@@ -121,7 +164,7 @@ assert.equal((await engine.recover(journal)).status,"restored");
   await mkdir(npmProject);
   await writeFile(join(npmProject, "package.json"), '{"private":true}\n');
   assert.equal(
-    runShell("npm install --offline --ignore-scripts --no-audit --no-fund " + quote(join(packDestination, tarball)), npmProject),
+    runShell("npm install --prefer-offline --ignore-scripts --no-audit --no-fund " + quote(join(packDestination, tarball)), npmProject),
     0,
   );
   const cliStatus = runShell("npx --no-install auto-ai-setup --unknown", npmProject);

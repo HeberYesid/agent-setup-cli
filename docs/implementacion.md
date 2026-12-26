@@ -57,6 +57,12 @@ En la preparación se usa la huella previa para validar el estado de cada destin
 
 La entrada publicada crea `InteractiveUserInteraction` para una terminal real y `AutomationUserInteraction` para ejecuciones no interactivas. El repositorio también contiene un bucle de TUI con normalización de entradas, reductor, proyección, planificación del layout, medición y un coordinador de efectos. Esas piezas tienen sus propias pruebas. Para saber qué pantalla verá una persona desde el binario, sigue la composición real y la fábrica `createInteractiveUserInteraction`. [Composición](../src/infrastructure/process/node-cli-runtime.ts), [fábrica](../src/cli/main.ts), [bucle TUI](../src/cli/tui/interactive-loop.ts), [coordinador](../src/application/session/interactive-session.ts), [spec de TUI](../.kiro/specs/modern-tui-interface/design.md).
 
+## Inventario de la sesión
+
+La CLI activa `reuseValidationInventory` en [NodeProjectGateway](../src/infrastructure/fs/project-gateway.ts). La primera llamada a `inventory` para la misma raíz consume los metadatos obtenidos durante la validación. Una nueva validación descarta los datos pendientes. Las consultas posteriores vuelven a enumerar el directorio. El contenido de las evidencias se lee de nuevo al analizarlo y la escritura conserva sus comprobaciones independientes.
+
+Los recorridos de detección omiten `.auto-ai-setup/history` y `.auto-ai-setup/transactions` para evitar que las copias de configuraciones anteriores influyan en las recomendaciones. Los dos recorridos comparten esa regla en [scanner.ts](../src/infrastructure/fs/scanner.ts).
+
 ## Perfil de un consumidor y metodología
 
 - **Importar Chrome.** Valida el lanzador y la versión fijada. Una vez importado, `.ai/project.json` conserva el alias y los agentes. Con los destinos y las entradas validados, el subcomando calcula propuestas por dialecto, combina la metodología si se pide y entrega el plan al motor común. [Perfil](../src/infrastructure/agent/pilot-profile.ts), [coordinación](../src/infrastructure/process/pilot-mcp.ts).

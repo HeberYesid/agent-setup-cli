@@ -1,9 +1,10 @@
 import { randomUUID } from "node:crypto";
 import { dirname, join, relative, resolve, sep } from "node:path";
-import { access, mkdir, open, readdir, readFile, rename, rm, rmdir, stat, unlink, writeFile } from "node:fs/promises";
+import { access, link, lstat, mkdir, open, readdir, readFile, rename, rm, rmdir, stat, unlink, writeFile } from "node:fs/promises";
 import type { CanonicalPath, FileDescriptor, PlanningError, ProjectRelativePath, Result, SafeProjectPath } from "../../domain/index.js";
 import { asSafeProjectPath, err, ok } from "../../domain/index.js";
-import type { AtomicFileSystemPort } from "../transaction/engine.js";
+import type { AtomicFileSystemPort } from "../transaction/filesystem.js";
+import { isRunName, journalPath, TRANSACTION_ROOT } from "../transaction/paths.js";
 import { NodePathPolicy } from "./path-policy.js";
 
 const bytes = (value: Uint8Array): Uint8Array => value.slice();
@@ -11,9 +12,13 @@ const ioError = (message: string): Result<never> => err({ code: "UNEXPECTED_ERRO
 
 /** Rooted local filesystem adapter used by the transaction engine. */
 export class NodeTransactionalFileSystem implements AtomicFileSystemPort {
-  private readonly pathPolicy = new NodePathPolicy();
+  private readonly pathPolicy = new NodePathPolicy(false);
 
   public constructor(private readonly root: CanonicalPath) {}
+
+  public get transactionRoot(): CanonicalPath {
+    return this.root;
+  }
 
   /**
    * Rechecks both lexical and real containment. The transaction engine invokes this for every
@@ -40,6 +45,31 @@ export class NodeTransactionalFileSystem implements AtomicFileSystemPort {
     return readFile(target);
   }
 
+  public async readIfPresent(path: SafeProjectPath): Promise<Uint8Array | undefined> {
+    const target = await this.absoluteOrThrow(path);
+    try {
+      if (!(await lstat(target)).isFile()) throw new Error(`Expected a regular file at ${path}`);
+      return await readFile(target);
+    } catch (cause) {
+      if ((cause as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+      throw cause;
+    }
+  }
+
+  public async listTransactionJournals(): Promise<readonly SafeProjectPath[]> {
+    const directory = await this.absoluteOrThrow(TRANSACTION_ROOT);
+    try {
+      const entries = await readdir(directory, { withFileTypes: true });
+      return entries
+        .filter((entry) => entry.isDirectory() || entry.isSymbolicLink())
+        .flatMap((entry) => (isRunName(entry.name) ? [journalPath(entry.name)] : []))
+        .sort();
+    } catch (cause) {
+      if ((cause as NodeJS.ErrnoException).code === "ENOENT") return [];
+      throw cause;
+    }
+  }
+
   public async write(path: SafeProjectPath, content: Uint8Array): Promise<Result<void>> {
     const target = await this.checkedAbsolute(path);
     if (!target.ok) return target;
@@ -55,12 +85,16 @@ export class NodeTransactionalFileSystem implements AtomicFileSystemPort {
   public async createExclusive(path: SafeProjectPath, content: Uint8Array): Promise<Result<void>> {
     const target = await this.checkedAbsolute(path);
     if (!target.ok) return target;
+    const temporary = `${target.value}.${randomUUID()}.tmp`;
     try {
       await mkdir(dirname(target.value), { recursive: true });
-      await writeFile(target.value, bytes(content), { flag: "wx", mode: 0o600 });
+      await writeTemporary(temporary, content);
+      await link(temporary, target.value);
       return ok(undefined);
     } catch (cause) {
       return ioError(`Unable to acquire exclusive lock ${path}: ${safeCause(cause)}`);
+    } finally {
+      await unlink(temporary).catch(() => undefined);
     }
   }
 
@@ -70,13 +104,7 @@ export class NodeTransactionalFileSystem implements AtomicFileSystemPort {
     const temporary = `${target.value}.${randomUUID()}.tmp`;
     try {
       await mkdir(dirname(target.value), { recursive: true });
-      const handle = await open(temporary, "wx", 0o600);
-      try {
-        await handle.writeFile(bytes(content));
-        await handle.sync();
-      } finally {
-        await handle.close();
-      }
+      await writeTemporary(temporary, content);
       await rename(temporary, target.value);
       return ok(undefined);
     } catch (cause) {
@@ -174,6 +202,16 @@ export class NodeTransactionalFileSystem implements AtomicFileSystemPort {
     throw securityException(checked.error);
   }
 }
+
+const writeTemporary = async (target: string, content: Uint8Array): Promise<void> => {
+  const handle = await open(target, "wx", 0o600);
+  try {
+    await handle.writeFile(bytes(content));
+    await handle.sync();
+  } finally {
+    await handle.close();
+  }
+};
 
 const securityException = (error: PlanningError): Error => {
   const exception = new Error(`Path escapes transaction root: ${error.message}`);

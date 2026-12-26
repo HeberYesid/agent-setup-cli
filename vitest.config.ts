@@ -22,9 +22,6 @@ export default defineConfig({
         "src/domain/planning/ownership.ts",
         "src/infrastructure/benchmark/**",
         "src/infrastructure/traceability/cli.ts",
-        // Work in progress for the separate modern-tui-interface spec; not part of the audited MVP yet.
-        "src/domain/tui/**",
-        "src/cli/tui/**",
         "src/application/session/effect-ports.ts",
       ],
       // Vitest 4 replaced v8-to-istanbul remapping with AST-aware analysis, which counts

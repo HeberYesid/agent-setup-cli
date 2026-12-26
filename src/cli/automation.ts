@@ -43,28 +43,27 @@ export class AutomationUserInteraction implements UserInteraction {
 
   async chooseTarget(initial?: string): Promise<string> {
     const target = this.input.targetPath ?? initial;
-    if (target === undefined || target.length === 0) throw new Error("Una ejecución no interactiva requiere --path");
+    if (target === undefined || target.length === 0) throw new Error("Non-interactive mode requires --path");
     return target;
   }
 
   async resolveStack(conflicts: readonly StackConflict[]): Promise<ConfirmedStack> {
     // Picking one candidate over another is a user decision and must not be guessed.
     throw new Error(
-      `Una ejecución no interactiva no puede resolver conflictos de Stack (${conflicts
+      `Non-interactive mode cannot resolve stack conflicts (${conflicts
         .map((conflict) => conflict.category)
-        .join(", ")}); ejecuta la CLI de forma interactiva`,
+        .join(", ")}); run interactively`,
     );
   }
 
   async chooseMode(initial?: string): Promise<RunMode> {
     const mode = this.input.mode ?? initial;
-    if (mode !== "auto" && mode !== "manual") throw new Error("Una ejecución no interactiva requiere --mode auto o --mode manual");
+    if (mode !== "auto" && mode !== "manual") throw new Error("Non-interactive mode requires --mode auto or --mode manual");
     return mode;
   }
 
   async selectComponents(view: ComponentSelectionView, mode: RunMode = "manual"): Promise<readonly ComponentId[]> {
-    if (mode === "manual")
-      throw new Error("El modo manual requiere una selección interactiva; usa --mode auto para una ejecución automatizada");
+    if (mode === "manual") throw new Error("Manual selection requires a terminal. Use --mode auto for automation.");
     return view.components.filter((component) => component.compatibility.compatible).map((component) => component.definition.id);
   }
 
@@ -82,7 +81,7 @@ export class AutomationUserInteraction implements UserInteraction {
 
   async reviewPlan(plan: ChangePlan): Promise<ApprovalDecisions> {
     const hash = asSha256(plan.planHash);
-    if (!hash.ok) throw new Error("El hash del plan no es válido");
+    if (!hash.ok) throw new Error("Invalid plan hash");
     // Default rejection: the plan is reported, and no mutation is authorized.
     return {
       planHash: hash.value,
@@ -102,18 +101,18 @@ export class AutomationUserInteraction implements UserInteraction {
     if (this.options.verbose === true && event.context !== undefined)
       this.options.write(JSON.stringify(this.redactor.redact(event.context)));
     // The final summary carries the reason for every non-zero exit. Without it a human-readable
-    // automated run reported only `Estado: invalid-input`, leaving the cause visible in `--json`
+    // automated run reported only `Status: invalid-input`, leaving the cause visible in `--json`
     // alone.
     if (event.category === "session" && event.context !== undefined) this.renderSummary(event.context);
   }
 
   private renderSummary(context: Readonly<Record<string, unknown>>): void {
     const labels: Readonly<Record<string, string>> = {
-      errors: "errores",
-      warnings: "avisos",
-      manualReviewPaths: "revisar a mano",
-      applied: "aplicado",
-      skipped: "omitido",
+      errors: "errors",
+      warnings: "warnings",
+      manualReviewPaths: "review manually",
+      applied: "applied",
+      skipped: "skipped",
     };
     for (const [key, label] of Object.entries(labels)) {
       const value = context[key];

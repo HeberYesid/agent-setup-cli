@@ -1,8 +1,14 @@
+import { stripVTControlCharacters } from "node:util";
+import { Wizard } from "../../cli/wizard.js";
+import { emitKeypressEvents, type Key } from "node:readline";
 import { subcommandUsage } from "../../cli/subcommand-usage.js";
 import { createInterface } from "node:readline/promises";
-import { launcher, profilePath, selectedAgents } from "../agent/pilot-profile.js";
+import { selectedAgents } from "../agent/pilot-profile.js";
 import { pilotTools } from "./pilot-tools.js";
 import { pilotMcp } from "./pilot-mcp.js";
+import { profileCommand } from "./profiles.js";
+import { runHistory } from "../../cli/history.js";
+import { runDoctor } from "../../cli/doctor.js";
 import { createRequire } from "node:module";
 import { stdin, stdout, stderr, env } from "node:process";
 import type { AgentId, CanonicalPath } from "../../domain/index.js";
@@ -38,12 +44,11 @@ import {
 import {
   AGENT_IDS,
   asCanonicalPath,
-  asSafeProjectPath,
   compareComponentDefinitions,
   createChangePlanner,
   ImmutableApprovalPolicy,
 } from "../../domain/index.js";
-import { createInteractiveUserInteraction, runCli, type CliDependencies, type CliInteractionPreferences } from "../../cli/index.js";
+import { runCli, type CliDependencies, type CliInteractionPreferences } from "../../cli/index.js";
 import type { CliTerminal } from "../../cli/terminal.js";
 import type { UserInteraction } from "../../application/session/contracts.js";
 
@@ -53,28 +58,99 @@ export class NodeCliTerminal implements CliTerminal {
   public get columns(): number | undefined {
     return typeof stdout.columns === "number" ? stdout.columns : undefined;
   }
-  private readonly reader = createInterface({ input: stdin, output: stdout });
-  public async question(prompt: string): Promise<string> {
-    return this.reader.question(prompt);
+  public async question(prompt: string) {
+    const reader = createInterface({ input: stdin, output: stdout });
+    const abort = new AbortController();
+    reader.once("SIGINT", () => abort.abort());
+    try {
+      return await reader.question(prompt, { signal: abort.signal });
+    } finally {
+      reader.close();
+    }
   }
-  public write(line: string): void {
-    stdout.write(`${line}\n`);
+  public write(line: string) {
+    stdout.write(line + "\n");
   }
-  public pauseInput(): void {
-    this.reader.pause();
+  public pauseInput() {
+    stdin.pause();
   }
-  public resumeInput(): void {
-    this.reader.resume();
+  public resumeInput() {
+    /* Input resumes when the next menu opens. */
   }
-  public close(): void {
-    this.reader.close();
+  public close() {
+    if (this.inputIsTTY) stdin.pause();
+  }
+  private async lineMenu(draw: (height: number, width: number) => string[], key: (name: string) => boolean) {
+    for (;;) {
+      this.write(draw(16, 72).join("\n"));
+      const input = await this.question("Type a key name or press Enter › ");
+      const answer = input === " " ? "space" : input.trim().toLowerCase();
+      if (answer === "esc" || answer === "escape") throw new Error("Cancelled");
+      if (key(!answer || answer === "enter" ? "return" : answer)) return;
+    }
+  }
+  public menu(draw: (height: number, width: number) => string[], key: (name: string) => boolean) {
+    if (env.TERM === "dumb" || !stdin.isTTY || !stdout.isTTY) return this.lineMenu(draw, key);
+    return new Promise<void>((resolve, reject) => {
+      let count = 0;
+      const raw = Boolean(stdin.isRaw);
+      const clear = () => {
+        if (count) stdout.write("\x1b[" + count + "A\r\x1b[J");
+      };
+      const finish = (err?: unknown) => {
+        stdin.off("keypress", press);
+        stdout.off("resize", refresh);
+        stdin.off("end", cancel);
+        stdin.setRawMode(raw);
+        stdin.pause();
+        clear();
+        stdout.write("\x1b[?25h");
+        if (err) reject(err);
+        else resolve();
+      };
+      const cancel = () => finish(new Error("Cancelled"));
+      const refresh = () => {
+        try {
+          const width = Math.max(10, (stdout.columns || 80) - 2);
+          const lines = draw(Math.max(5, (stdout.rows || 24) - 3), width);
+          clear();
+          count = 0;
+          for (const line of lines) {
+            stdout.write(line + "\n");
+            count += Math.max(1, Math.ceil(stripVTControlCharacters(line).length / (width + 2)));
+          }
+        } catch (error) {
+          finish(error);
+        }
+      };
+      const press = (_: string, k: Key) => {
+        if (k.name === "escape" || (k.ctrl && (k.name === "c" || k.name === "d"))) return cancel();
+        try {
+          if (key(k.name === "enter" ? "return" : (k.name ?? ""))) return finish();
+        } catch (error) {
+          return finish(error);
+        }
+        refresh();
+      };
+      emitKeypressEvents(stdin);
+      stdin.setRawMode(true);
+      stdin.on("keypress", press);
+      stdin.once("end", cancel);
+      stdout.on("resize", refresh);
+      stdin.resume();
+      stdout.write("\x1b[?25l");
+      refresh();
+    });
   }
 }
-
 const createRootFileSystem = (root: CanonicalPath): NodeTransactionalFileSystem => new NodeTransactionalFileSystem(root);
 
-const createAgentProjection = (root: CanonicalPath, agents?: readonly AgentId[]): ComponentInspectionProjection => {
-  const fileSystem = createRootFileSystem(root);
+const createAgentProjection = (
+  root: CanonicalPath,
+  agents?: readonly AgentId[],
+  snapshot?: import("../../domain/index.js").FileSystemPort,
+): ComponentInspectionProjection => {
+  const fileSystem = snapshot ?? createRootFileSystem(root);
   // One resolver per projection: the target agents must be identical for every adapter in a run,
   // otherwise the plan would not be deterministic. An explicit user selection is honoured as-is;
   // only without one does the run fall back to detecting footprints.
@@ -110,7 +186,9 @@ const packageVersion = (): string | undefined => {
   }
 };
 
-export const createDefaultCliDependencies = (): { readonly terminal: NodeCliTerminal; readonly dependencies: CliDependencies } => {
+export const createDefaultCliDependencies = (
+  exclude: readonly string[] = [],
+): { readonly terminal: NodeCliTerminal; readonly dependencies: CliDependencies } => {
   const terminal = new NodeCliTerminal();
   // Styling is a presentation preference resolved once, here at the composition root: a live output
   // TTY that has not opted out through NO_COLOR / TERM=dumb. Everything downstream stays plain text.
@@ -122,23 +200,17 @@ export const createDefaultCliDependencies = (): { readonly terminal: NodeCliTerm
   // The interaction is built after the invocation is parsed, so `--verbose` reaches the renderer
   // instead of being fixed at composition time.
   const createUi = (preferences: CliInteractionPreferences): UserInteraction =>
-    createInteractiveUserInteraction(terminal, preferences.verbose, presentation);
-  const projectGateway = new NodeProjectGateway();
+    new Wizard(terminal, preferences.verbose, presentation.color);
+  const projectGateway = new NodeProjectGateway(undefined, { reuseValidationInventory: true });
   const registry = createDefaultDetectorRegistry();
   const processExecutor = createRegisteredAutoSkillsProcessAdapter();
   const stackAnalyzer = new ProjectEvidenceStackAnalyzer(projectGateway, registry);
   const session = createSessionOrchestrator({
     projectGateway,
     stackAnalyzer,
-    projectComponents: async (root) => {
-      const fs = createRootFileSystem(root);
-      const components = createBuiltinAgentComponents();
-      for (const path of [launcher, profilePath]) {
-        const file = asSafeProjectPath(path);
-        if (file.ok && (await fs.exists(file.value))) return components.filter((c) => c.id !== "mcp.chrome-devtools");
-      }
-      return components;
-    },
+    componentDefinitions: createBuiltinAgentComponents(),
+    excludedComponents: exclude,
+    planningFileSystem: createRootFileSystem,
     planner: createChangePlanner(),
     approvalPolicy: new ImmutableApprovalPolicy(),
     projectionFactory: createAgentProjection,
@@ -182,7 +254,7 @@ export const createDefaultCliDependencies = (): { readonly terminal: NodeCliTerm
       stderr: (text: string) => {
         stderr.write(text);
       },
-      version: packageVersion() ?? "desconocida",
+      version: packageVersion() ?? "unknown",
     },
   };
 };
@@ -190,7 +262,7 @@ export const createDefaultCliDependencies = (): { readonly terminal: NodeCliTerm
 function runTools(args: readonly string[]) {
   const [action, flag, path, ...updates] = args;
   if (!action || flag !== "--path" || !path || path.startsWith("--") || (action !== "update" && updates.length))
-    throw Error("Uso: " + subcommandUsage.tools + " o " + subcommandUsage.update);
+    throw Error("Usage: " + subcommandUsage.tools + " or " + subcommandUsage.update);
   return pilotTools(path, action, updates);
 }
 
@@ -210,6 +282,26 @@ async function listCatalog(args: readonly string[]) {
 
 export const runNodeCli = async (args: readonly string[] = process.argv.slice(2)): Promise<void> => {
   const [command, ...options] = args;
+  if (command === "doctor") {
+    process.exitCode = await runDoctor(args);
+    return;
+  }
+  if (command === "history" || command === "undo") {
+    process.exitCode = await runHistory(args);
+    return;
+  }
+  if (command === "profile") {
+    try {
+      const result = await profileCommand(options);
+      if ("invocation" in result) return result.exclude ? runSession(result.invocation, result.exclude) : runNodeCli(result.invocation);
+      stdout.write(JSON.stringify(result.output) + "\n");
+      process.exitCode = 0;
+    } catch (error) {
+      stderr.write((error instanceof Error ? error.message : "Profile error") + "\n");
+      process.exitCode = 2;
+    }
+    return;
+  }
   if (command === "catalog" || command === "tools" || command === "mcp" || command === "methodology") {
     try {
       const result =
@@ -222,15 +314,19 @@ export const runNodeCli = async (args: readonly string[] = process.argv.slice(2)
       const checking = command === "tools" || options.includes("--check");
       process.exitCode = checking && "status" in result && result.status === "pending" ? 1 : 0;
     } catch (error) {
-      stderr.write((error instanceof Error ? error.message : "Error en " + command) + "\n");
+      stderr.write((error instanceof Error ? error.message : "Error in " + command) + "\n");
       process.exitCode = 2;
     }
     return;
   }
-  const { terminal, dependencies } = createDefaultCliDependencies();
+  return runSession(args);
+};
+
+async function runSession(args: readonly string[], exclude?: readonly string[]) {
+  const { terminal, dependencies } = createDefaultCliDependencies(exclude);
   try {
     process.exitCode = await runCli(args, dependencies);
   } finally {
     terminal.close();
   }
-};
+}

@@ -1,7 +1,10 @@
 export const subcommandUsage = {
-  catalog: "catalog [--agents <lista>]",
-  mcp: "mcp --path <ruta> [--agents <lista>] [--methodology] [--check | --apply <huella> | --t3]",
-  methodology: "methodology --path <ruta> [--agents <lista>] [--check | --apply <huella>]",
-  tools: "tools check|setup|skills --path <ruta>",
-  update: "tools update --path <ruta> [nombre@versión ...]",
+  catalog: "catalog [--agents <list>]",
+  doctor: "doctor [--path <path>] [--json]",
+  sync: "sync --path <path> [--agents <list>] [--components <ID,ID>] [--check | --apply <fingerprint>]",
+  diff: "diff --path <path> [--agents <list>] [--components <ID,ID>]",
+  mcp: "mcp --path <path> [--agents <list>] [--methodology] [--check | --apply <fingerprint> | --t3]",
+  methodology: "methodology --path <path> [--agents <list>] [--check | --apply <fingerprint>]",
+  tools: "tools check|setup|skills --path <path>",
+  update: "tools update --path <path> [name@version ...]",
 } as const;

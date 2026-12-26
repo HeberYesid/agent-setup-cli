@@ -174,9 +174,13 @@ export interface RecoveryJournal {
   readonly runId: RunId;
   readonly root: CanonicalPath;
   readonly planHash: Sha256;
-  readonly phase: "preparing" | "prepared" | "committing" | "rolling-back" | "committed" | "rolled-back";
+  readonly phase: "preparing" | "prepared" | "committing" | "rolling-back" | "committed" | "rolled-back" | "undoing" | "undone";
   readonly entries: readonly JournalEntry[];
   readonly manualReviewPaths: readonly SafeProjectPath[];
+  readonly trackAttempts?: true;
+  readonly completion?: { readonly order: number; readonly completedAt: string; readonly undoneAt?: string };
+  readonly pruning?: true;
+  readonly externalEffects?: readonly { readonly operationId: string; readonly destination: SafeProjectPath }[];
 }
 
 export interface JournalEntry {
@@ -184,7 +188,7 @@ export interface JournalEntry {
   readonly destination: SafeProjectPath;
   readonly prior: { readonly existed: false } | { readonly existed: true; readonly digest: Sha256; readonly backupPath: SafeProjectPath };
   readonly desiredDigest: Sha256;
-  readonly status: "pending" | "backed-up" | "committed" | "restored" | "failed";
+  readonly status: "pending" | "backed-up" | "applying" | "committed" | "restored" | "failed";
 }
 
 export interface ApprovalValidation {

@@ -54,7 +54,7 @@ export function resolveManager(
   const manager = matches[0];
   if (!manager || matches.length !== 1 || (declared && declared !== manager.id)) {
     const sources = [...(declared ? ["package.json (packageManager)"] : []), ...locks];
-    throw Error("Gestor ausente, incompatible o ambiguo. Revisa la raíz y las señales de " + (sources.join(", ") || "package.json") + ".");
+    throw Error("Missing, incompatible or ambiguous package manager. Check " + (sources.join(", ") || "package.json") + ".");
   }
   return manager;
 }

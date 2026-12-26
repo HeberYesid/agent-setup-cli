@@ -186,7 +186,7 @@ export class ComponentInspectionProjection {
       if (component.type === "skill")
         return err({
           code: "CATALOG_SOURCE_MISMATCH",
-          message: "autoskills no expone un catálogo estructurado ni instalación individual; selecciona Skills en su TUI oficial.",
+          message: "Choose skills in the external autoskills app.",
           recoverability: "none",
           componentId: component.id,
         });
@@ -222,6 +222,7 @@ export class ComponentInspectionProjection {
     const participated = new Set<string>();
     const destinationsByComponent = new Map<string, import("../../domain/index.js").SafeProjectPath[]>();
     const presenceByComponent = new Map<string, boolean>();
+    const blockedDestinations = new Set<string>();
     const orderedMembers: AdapterGroupMember[] = [];
     const seenMembers = new Set<string>();
     for (const group of groups)
@@ -258,8 +259,6 @@ export class ComponentInspectionProjection {
           });
         destinationsSeen.add(String(operation.destination));
       }
-      if (projected.length === 0) continue;
-
       for (const member of group.members) {
         const owned = projected.filter(
           (operation) => operation.componentId === member.component.id || (operation.componentIds ?? []).includes(member.component.id),
@@ -275,7 +274,10 @@ export class ComponentInspectionProjection {
           const previous = presenceByComponent.get(member.component.id);
           presenceByComponent.set(member.component.id, previous === undefined ? inspection.present : previous && inspection.present);
         }
-        if (owned.length === 0) continue;
+        if (owned.length === 0) {
+          if (!inspection.present) for (const destination of inspection.destinations) blockedDestinations.add(destination);
+          continue;
+        }
         participated.add(member.component.id);
         const collected = projectedByComponent.get(member.component.id) ?? [];
         collected.push(...owned.filter((operation) => operation.componentId === member.component.id));
@@ -291,7 +293,7 @@ export class ComponentInspectionProjection {
         // the omission must be reported instead of finishing as a silent success.
         warnings.push({
           code: "COMPONENT_NOT_PROJECTED",
-          message: `El componente ${member.component.id} se omitió: ningún agente configurado pudo aplicarlo o su archivo de configuración destino no pudo interpretarse y se conserva sin cambios.`,
+          message: `Skipped ${member.component.id}. No compatible agent or readable target configuration.`,
           componentId: member.component.id,
         });
         continue;
@@ -310,6 +312,8 @@ export class ComponentInspectionProjection {
       for (const operation of owned)
         if (operation.content !== undefined) fileContents.set(operation.id, new TextEncoder().encode(operation.content));
     }
+    for (const destination of [...blockedDestinations].sort())
+      warnings.push({ code: "DESTINATION_NOT_PROJECTED", message: `No se pudo preparar ${destination}; se conserva su contenido` });
     return ok({ components, fileChanges, externalOperations, warnings, fileContents });
   }
 }
