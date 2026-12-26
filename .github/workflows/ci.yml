@@ -43,38 +43,5 @@ jobs:
       - name: Install locked dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Check formatting
-        run: pnpm run format:check
-
-      - name: Run lint and static analysis
-        run: pnpm run lint
-
-      - name: Run strict typecheck
-        run: pnpm run typecheck
-
-      - name: Comprobar metodología
-        run: node --test resources/metodologia/scripts/catalog.test.mjs resources/metodologia/scripts/review-version.test.mjs
-
-      - name: Run unit tests
-        run: pnpm run test:unit
-
-      - name: Run integration tests
-        run: pnpm run test:integration
-
-      - name: Run property tests
-        run: pnpm run test:property
-
-      - name: Enforce coverage thresholds
-        run: pnpm run test:coverage
-
-      - name: Build package
-        run: pnpm run build
-
-      - name: Pack package
-        run: pnpm run pack
-
-      - name: Run package smoke validation
-        run: pnpm run smoke
-
-      - name: Validate SDD traceability
-        run: pnpm run traceability
+      - name: Run project checks
+        run: pnpm run ci

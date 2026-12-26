@@ -11,7 +11,6 @@ const jsonNames = new Set([
   "composer.lock",
   "tsconfig.json",
   "jsconfig.json",
-  "jsconfig.json",
   ".eslintrc.json",
   ".prettierrc.json",
   "vitest.config.json",

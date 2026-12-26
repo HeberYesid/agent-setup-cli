@@ -2,7 +2,7 @@
 
 ## Stack
 - TypeScript in strict mode, compiled to `dist/`.
-- Node.js 22+ runtime; publish as an ESM npm package with a portable shebang and `package.json#bin`.
+- Node.js 22+ runtime. Keep the ESM package private, with a portable shebang and `package.json#bin`.
 - Vitest for unit/integration tests and fast-check for property-based tests.
 - JSON is the only structured configuration format the MVP parses and serializes. The single exception is Codex's `.codex/config.toml`, which is the only place Codex reads MCP servers from: it is edited as marker-delimited text blocks, never parsed as TOML, so everything outside the managed markers is preserved byte for byte.
 
@@ -16,7 +16,6 @@
 - Validate lexical and real filesystem containment; reject traversal, absolute/device/NUL paths, and symlink escapes.
 - Apply approved changes transactionally with staging, fsync/atomic rename, backups, persistent journals, verification, rollback, and recovery.
 - Redact secrets before any terminal or file sink. Network is deny-by-default and process execution is allowlisted.
--USE PNPM instead of npm
+- Use the pnpm version pinned in `package.json` for development.
 
-
-Use the actual package scripts as the source of truth once they exist. Tests must be deterministic, use injected fakes for I/O/process/network, and avoid public-network dependencies.
+Use the package scripts as the source of truth. Run `pnpm run ci` for the full local checks. Tests must be deterministic, use injected fakes for I/O/process/network, and avoid public-network dependencies.

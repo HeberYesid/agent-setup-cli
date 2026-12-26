@@ -10,6 +10,9 @@ import type { ByteCount } from "../../domain/shared/types.js";
 export const DEFAULT_EXCLUDED_DIRECTORIES: readonly string[] = [
   "node_modules",
   ".pnpm",
+  ".pnpm-store",
+  ".artifacts",
+  ".benchmark",
   ".yarn",
   "vendor",
   ".venv",

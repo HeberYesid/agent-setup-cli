@@ -1,3 +1,4 @@
+import { DEFAULT_EXCLUDED_DIRECTORIES } from "./scanner.js";
 import { packageManagerLocks } from "../../domain/project/package-managers.js";
 import { randomUUID } from "node:crypto";
 import { extname, join, relative, resolve, sep } from "node:path";
@@ -8,23 +9,7 @@ import type { FileDescriptor, ScanPolicy, ValidatedProject } from "../../domain/
 import { asCanonicalPath, asSafeProjectPath, err, ok } from "../../domain/shared/types.js";
 
 const DEFAULT_PROBE_CONTENT = new TextEncoder().encode("auto-ai-setup-validation");
-const DEFAULT_EXCLUDED_DIRECTORIES = new Set([
-  "node_modules",
-  ".pnpm",
-  ".yarn",
-  "vendor",
-  ".venv",
-  "venv",
-  ".git",
-  ".hg",
-  ".svn",
-  "dist",
-  "build",
-  "out",
-  ".next",
-  "coverage",
-  ".nyc_output",
-]);
+const excludedDirectories = new Set(DEFAULT_EXCLUDED_DIRECTORIES);
 const RECOGNIZED_SOURCE_EXTENSIONS = new Set([".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts", ".py", ".rb", ".php"]);
 
 /** Node adapter for the small filesystem port used by project validation. */
@@ -65,6 +50,7 @@ export class NodeProjectValidationPort implements ProjectValidationPort {
       const absolutePath = join(current, child.name);
       const relativePath = relative(root, absolutePath).split(sep).join("/");
       if (child.isDirectory()) {
+        if (excludedDirectories.has(child.name.toLowerCase())) continue;
         output.push({ absolutePath, relativePath, kind: "directory" });
         await this.walk(root, absolutePath, output);
       } else if (child.isSymbolicLink()) {
@@ -159,7 +145,7 @@ export class NodeProjectGateway implements ProjectGateway {
     } catch {
       return;
     }
-    const excluded = new Set([...DEFAULT_EXCLUDED_DIRECTORIES, ...policy.excludedDirectories]);
+    const excluded = new Set([...DEFAULT_EXCLUDED_DIRECTORIES, ...policy.excludedDirectories.map((name) => name.toLowerCase())]);
     let count = 0;
     let bytes = 0;
     for (const entry of entries) {
@@ -267,7 +253,7 @@ const isContained = (root: string, candidate: string): boolean => {
 
 const isExcluded = (relativePath: string, excluded: ReadonlySet<string>): boolean => {
   const segments = relativePath.split("/");
-  return segments.some((segment) => excluded.has(segment));
+  return segments.some((segment) => excluded.has(segment.toLowerCase()));
 };
 
 const isToolOwned = (relativePath: string): boolean => {

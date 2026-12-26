@@ -52,14 +52,16 @@
     "test:unit": "pnpm exec vitest run --exclude \"tests/**/*.property.test.ts\" --exclude \"tests/cli-session.test.ts\" --exclude \"tests/transaction-engine.test.ts\"",
     "test:integration": "pnpm exec vitest run tests/cli-session.test.ts tests/transaction-engine.test.ts",
     "test:property": "node scripts/run-property-tests.mjs",
-    "test": "pnpm run test:unit && pnpm run test:integration && pnpm run test:property",
+    "test": "pnpm run test:methodology && pnpm exec vitest run",
     "test:coverage": "pnpm exec vitest run --coverage",
     "build": "pnpm run clean && pnpm exec tsc -p tsconfig.json",
     "clean": "node --input-type=module -e \"import { rm } from 'node:fs/promises'; await rm('dist', { recursive: true, force: true })\"",
     "pack": "pnpm run build && pnpm pack --pack-destination .artifacts",
     "smoke": "pnpm run build && node scripts/smoke.mjs",
-    "traceability": "pnpm run build && node dist/infrastructure/traceability/cli.js",
-    "ci": "pnpm run format:check && pnpm run lint && pnpm run typecheck && pnpm run test:unit && pnpm run test:integration && pnpm run test:property && pnpm run test:coverage && pnpm run build && pnpm run pack && pnpm run smoke && pnpm run traceability"
+    "traceability": "pnpm run build && pnpm run traceability:built",
+    "ci": "pnpm run format:check && pnpm run lint && pnpm run typecheck && pnpm run test:methodology && pnpm run test:coverage && pnpm run smoke && pnpm run traceability:built",
+    "test:methodology": "node --test resources/metodologia/scripts/catalog.test.mjs resources/metodologia/scripts/review-version.test.mjs",
+    "traceability:built": "node dist/infrastructure/traceability/cli.js"
   },
   "devDependencies": {
     "@eslint/js": "9.16.0",

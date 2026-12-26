@@ -19,13 +19,15 @@ The repository now contains the MVP implementation. Preserve the boundaries belo
 │   │   └── security/          # Path policy, allowlists, network policy, redaction
 │   └── infrastructure/
 │       ├── fs/                # Safe scanning, staging, atomic writes, backups
-│       ├── process/           # Registered autoskills process adapter only
+│       ├── process/           # CLI composition, process adapters and pilot commands
 │       ├── catalog/            # autoskills integration and Skill verification
 │       ├── agent/              # Per-agent adapters: target detection, MCP dialects,
 │       │                       # markdown rules and commands, hook documents
 │       ├── transaction/        # Journal, commit, rollback, recovery
 │       └── observability/      # Local events and human/JSON rendering
-├── tests/                     # Unit, integration, property, packaging/smoke tests
+├── resources/metodologia/     # Private templates, guides, verifier and tests
+├── scripts/                   # Package smoke checks and property test runner
+├── tests/                     # Unit, integration and property tests
 ├── package.json               # npm metadata, bin, scripts, dependencies
 ├── tsconfig.json              # Strict TypeScript configuration
 └── vitest.config.ts           # Vitest and fast-check test configuration

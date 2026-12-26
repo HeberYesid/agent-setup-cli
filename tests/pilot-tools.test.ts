@@ -106,6 +106,7 @@ it("devuelve códigos distinguibles para herramientas y metodología", async () 
       await runNodeCli(args);
       expect(process.exitCode).toBe(2);
     }
+    expect(err).toHaveBeenLastCalledWith(expect.stringContaining("Uso: methodology"));
     await runNodeCli(["tools", "update", "--path", root, "ctx7@0.14.0"]);
     expect(process.exitCode).toBe(0);
     await runNodeCli(["tools", "check", "--path", root]);

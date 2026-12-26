@@ -1,3 +1,4 @@
+import { subcommandUsage } from "../../cli/subcommand-usage.js";
 import { createInterface } from "node:readline/promises";
 import { launcher, profilePath } from "../agent/pilot-profile.js";
 import { pilotTools } from "./pilot-tools.js";
@@ -176,28 +177,23 @@ export const createDefaultCliDependencies = (): { readonly terminal: NodeCliTerm
   };
 };
 
+function runTools(args: readonly string[]) {
+  const [action, flag, path, ...updates] = args;
+  if (!action || flag !== "--path" || !path || path.startsWith("--") || (action !== "update" && updates.length))
+    throw Error("Uso: " + subcommandUsage.tools + " o " + subcommandUsage.update);
+  return pilotTools(path, action, updates);
+}
+
 export const runNodeCli = async (args: readonly string[] = process.argv.slice(2)): Promise<void> => {
-  if (args[0] === "tools") {
+  const [command, ...options] = args;
+  if (command === "tools" || command === "mcp" || command === "methodology") {
     try {
-      const [, action, flag, path, ...updates] = args;
-      if (!action || flag !== "--path" || !path || (action !== "update" && updates.length))
-        throw Error("Uso: tools check|setup|update|skills --path <proyecto> [nombre@versión]");
-      const result = pilotTools(path, action, updates);
+      const result = command === "tools" ? runTools(options) : await pilotMcp(options, command === "methodology");
       stdout.write(JSON.stringify(result) + "\n");
-      process.exitCode = result.status === "pending" ? 1 : 0;
+      const checking = command === "tools" || options.includes("--check");
+      process.exitCode = checking && "status" in result && result.status === "pending" ? 1 : 0;
     } catch (error) {
-      stderr.write((error instanceof Error ? error.message : "Error de herramientas") + "\n");
-      process.exitCode = 2;
-    }
-    return;
-  }
-  if (args[0] === "mcp" || args[0] === "methodology") {
-    try {
-      const result = await pilotMcp(args.slice(1), args[0] === "methodology");
-      stdout.write(JSON.stringify(result) + "\n");
-      process.exitCode = args.includes("--check") && "status" in result && result.status === "pending" ? 1 : 0;
-    } catch (error) {
-      stderr.write((error instanceof Error ? error.message : "Error MCP") + "\n");
+      stderr.write((error instanceof Error ? error.message : "Error en " + command) + "\n");
       process.exitCode = 2;
     }
     return;

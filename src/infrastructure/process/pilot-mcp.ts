@@ -1,3 +1,4 @@
+import { subcommandUsage } from "../../cli/subcommand-usage.js";
 import { resolveManager, packageManagerLocks } from "../../domain/project/package-managers.js";
 import { methodology } from "./methodology.js";
 import { migrateLegacy } from "./pilot-migration.js";
@@ -26,11 +27,12 @@ const checkedPath = (path: string) => {
 };
 const scriptDigest = "88d6e2e3ee577a0ea7cc930e26c3dcc76297b7d683dc31adac9e97cc49aa0db6";
 export async function pilotMcp(args: readonly string[], methodOnly = false) {
+  const command = methodOnly ? "methodology" : "mcp";
   const options = new Map<string, string>();
   for (let i = 0; i < args.length; i++) {
     const key = args[i] ?? "";
     if (!["--path", "--agents", "--apply", "--t3", "--check", "--methodology"].includes(key) || options.has(key))
-      throw new Error("Opción MCP inválida o repetida.");
+      throw new Error("Opción inválida o repetida para " + command + ".");
     const value = key === "--methodology" || key === "--t3" || key === "--check" ? "true" : args[++i];
     if (!value || value.startsWith("--")) throw new Error("Falta valor para " + key);
     options.set(key, value);
@@ -41,7 +43,7 @@ export async function pilotMcp(args: readonly string[], methodOnly = false) {
     !requested ||
     ["--check", "--apply", "--t3"].filter((k) => options.has(k)).length > 1
   )
-    throw new Error("Uso: mcp --path <proyecto> [--agents <lista>] [--check | --apply <huella> | --t3]");
+    throw new Error("Uso: " + subcommandUsage[command]);
   const canonical = asCanonicalPath(await realpath(requested));
   if (!canonical.ok || [...canonical.value].some((char) => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127))
     throw new Error("Ruta de proyecto inválida.");
@@ -95,7 +97,7 @@ export async function pilotMcp(args: readonly string[], methodOnly = false) {
     id = saved?.id ?? importChrome((await read(".mcp.json")) ?? "{}");
     const local = { command: "node", args: [join(root, launcher)] };
     if (options.has("--t3")) return { mcpServers: { [id]: local } };
-    agents = selectedAgents(explicit ?? saved?.agents);
+    if (!explicit) agents = selectedAgents(saved?.agents);
     if (saved && saved.agents.some((agent) => !agents.includes(agent)))
       throw new Error("No se retiran destinos existentes durante la importación.");
     const profile = { ...(saved?.data ?? { schemaVersion: 1, tools: ["chrome-devtools-mcp"], mcp: [id] }), agents };
@@ -183,6 +185,6 @@ export async function pilotMcp(args: readonly string[], methodOnly = false) {
   });
   if (!approved.ok) throw new Error(approved.error.message);
   const result = await new PersistentTransactionEngine({ fileSystem, fileContents }).apply(approved.value, new AbortController().signal);
-  if (result.status !== "committed") throw new Error("Transacción MCP " + result.status + ". " + result.errors.join(" "));
+  if (result.status !== "committed") throw new Error("Transacción " + command + " " + result.status + ". " + result.errors.join(" "));
   return { ...preview, status: "applied" };
 }

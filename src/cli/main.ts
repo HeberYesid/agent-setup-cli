@@ -1,3 +1,4 @@
+import { subcommandUsage } from "./subcommand-usage.js";
 import type { SessionInput, UserInteraction } from "../application/session/contracts.js";
 import type { ExecutionSummary } from "../domain/observability/models.js";
 import type { ExitCode } from "../domain/shared/types.js";
@@ -69,24 +70,28 @@ export const usageText = (): string =>
     "                         --json solo es válido auto.",
     "  --agents <lista>       Agentes a configurar: " + AGENT_IDS.join(", ") + ".",
     "                         Sin selección se usan los agentes detectados en el proyecto.",
-    "  mcp --path <ruta> [--agents <lista>] [--check | --apply <huella> | --t3]",
-    "                         Importa Chrome del piloto. Por defecto solo muestra el plan.",
-    "  methodology --path <ruta> [--agents <lista>] [--check | --apply <huella>]",
-    "                         También se combina con mcp mediante --methodology.",
-    "  tools check|setup|skills|update --path <ruta> [nombre@versión]",
-    "                         Diagnostica o propone cambios sin instalar ni iniciar sesiones.",
     "  --verbose              Añade evidencias y decisiones de compatibilidad a los eventos.",
-    "  --recover              Busca y recupera una transacción incompleta del proyecto.",
+    "  --recover              Restaura archivos de una transacción incompleta, incluso con --json.",
     "  --no-animation         Presentación estática, sin animaciones.",
-    "  --non-interactive      No solicita nada; requiere --path y --mode auto. No aplica cambios.",
+    "  --non-interactive      Requiere --path y, salvo con --recover, --mode auto. No aplica planes.",
     "  --json                 Como --non-interactive y escribe un único resumen JSON en stdout.",
     "  -h, --help             Muestra esta ayuda en stdout.",
     "  -V, --version          Muestra la versión en stdout.",
     "",
+    "Subcomandos:",
+    "  " + subcommandUsage.mcp,
+    "                         Importa Chrome del piloto. Por defecto solo muestra el plan.",
+    "  " + subcommandUsage.methodology,
+    "                         Para combinar mcp con --methodology, omite --t3.",
+    "  " + subcommandUsage.tools,
+    "  " + subcommandUsage.update,
+    "                         Diagnostica o propone cambios sin instalar ni iniciar sesiones.",
+    "    Con --check o tools check/setup, 1 indica cambios o requisitos pendientes.",
+    "",
     "Variables de entorno: NO_COLOR o TERM=dumb desactivan el color; AUTO_AI_SETUP_NO_ANIMATION",
     "con un valor no vacío equivale a --no-animation.",
     "",
-    "Códigos de salida: 0 correcto o cancelado, 1 revertido, 2 entrada inválida, 3 incompleto.",
+    "Códigos de la sesión: 0 correcto o cancelado, 1 revertido, 2 entrada inválida, 3 incompleto.",
   ].join("\n");
 
 export const parseArgsResult = (args: readonly string[]): CliParseResult => {

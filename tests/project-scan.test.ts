@@ -1,3 +1,4 @@
+import { NodeProjectGateway } from "../src/infrastructure/fs/project-gateway.js";
 import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -51,6 +52,27 @@ describe("bounded project scanning", () => {
     expect(paths.some((path) => path.includes("node_modules") || path.startsWith("linked/"))).toBe(false);
     if (linkedFileCreated) expect(paths).not.toContain("linked-main.ts");
     expect(result.summary.skippedDirectories).toContain("node_modules");
+  });
+
+  it("ignores generated projects during validation and both inventory scans", async () => {
+    const root = await mkdtemp(join(tmpdir(), "auto-ai-setup-generated-"));
+    roots.push(root);
+    await writeFile(join(root, "package.json"), "{}");
+    for (const directory of [".artifacts", ".benchmark", ".pnpm-store", "node_modules"]) {
+      const copy = join(root, directory, "copy", ".codex");
+      await mkdir(copy, { recursive: true });
+      await writeFile(join(copy, "config.toml"), "invalid");
+    }
+    const gateway = new NodeProjectGateway();
+    const validated = await gateway.validateDirectory(root);
+    expect(validated).toMatchObject({ ok: true, value: { projectFileCount: 1 } });
+    if (!validated.ok) return;
+    const policy = defaultScanPolicy();
+    const paths = [];
+    for await (const file of gateway.inventory(validated.value.root, policy)) paths.push(file.path);
+    expect(paths).toEqual(["package.json"]);
+    const scan = await new BoundedAsyncScanner().scan(validated.value.root, policy);
+    expect(scan.descriptors.map((file) => file.path)).toEqual(paths);
   });
 
   it("stops at file and byte limits with monotonic elapsed time", async () => {

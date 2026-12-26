@@ -4,9 +4,11 @@
 
 Each agent is configured through its own documented surface, and the normative support matrix — including capabilities and agents deferred to later phases — lives in `.kiro/specs/auto-ai-setup/agents.md`.
 
-The MVP runs through `npx auto-ai-setup` and supports automatic or manual selection for changes owned by this CLI. It must show a deterministic change plan and obtain explicit approval before modifying the project. Those local changes are recoverable. The `autoskills` TUI is independently authorized before launch and is outside the `auto-ai-setup` plan, transaction, rollback, ownership, and idempotency guarantees.
+Run this private integration with `node dist/cli/bin.js` after `pnpm run build`. The main session supports automatic or manual selection. It must show a deterministic change plan and obtain explicit approval before applying it. Local changes are recoverable. The `autoskills` TUI requires separate authorization and stays outside the local transaction and rollback.
 
-Product boundaries:
+The private pilot adds `mcp`, `methodology` and `tools`. The first two accept a preview fingerprint for approval. The tools diagnostics can check the system version of `gh` and compare local Skill files. See `README.md` for usage and `PROCEDENCIA.md` for distribution limits.
+
+Main session boundaries
 - Do not automatically install or execute recommended CLIs (`gh`, `supabase`, `vercel`, `playwright`).
 - Launch only the fixed official midudev `npx autoskills` interactive flow after showing its network/file effects and independent transactional boundary.
 - Do not parse, recommend, verify, own, roll back, or directly download Skills; Skill selection and installation belong to the external TUI.
