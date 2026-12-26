@@ -19,6 +19,8 @@ import type {
 } from "../../domain/index.js";
 import { asSafeProjectPath, err, ok } from "../../domain/index.js";
 import { JsonStructuredConfigCodec, diffFields } from "../../domain/index.js";
+import { configError, isRecord, jsonAction, readJsonSource, renderJson } from "./json-document.js";
+import { environmentNames, mergeObjects, safePreview, serverPatch, isPlaceholder } from "./mcp-json.js";
 
 export const KIRO_MCP_SETTINGS_PATH = ".kiro/settings/mcp.json";
 export const MCP_SETTINGS_PATH = KIRO_MCP_SETTINGS_PATH;
@@ -75,46 +77,7 @@ export interface McpWorkspaceAdaptation {
   readonly changed: boolean;
 }
 
-const isRecord = (value: JsonValue | undefined): value is JsonObject =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
 const isNonEmpty = (value: string): boolean => value.trim().length > 0;
-const configError = (message: string, path = ""): ConfigError => ({
-  code: "CONFIG_SCHEMA",
-  message,
-  path,
-  location: "1:1",
-  line: 1,
-  column: 1,
-  recoverability: "none",
-});
-
-const clone = (value: JsonValue): JsonValue => {
-  if (Array.isArray(value)) return value.map((entry) => clone(entry));
-  if (isRecord(value)) {
-    const object: Record<string, JsonValue> = {};
-    for (const [key, entry] of Object.entries(value)) object[key] = clone(entry);
-    return object;
-  }
-  return value;
-};
-
-const mergeObjects = (base: JsonObject, patch: JsonObject): JsonObject => {
-  const result: Record<string, JsonValue> = {};
-  for (const [key, value] of Object.entries(base)) result[key] = clone(value);
-  for (const [key, value] of Object.entries(patch)) {
-    const current = result[key];
-    result[key] = isRecord(current) && isRecord(value) ? mergeObjects(current, value) : clone(value);
-  }
-  return result;
-};
-
-const environmentNames = (env: EnvironmentVariableInput | undefined): readonly string[] => {
-  if (env === undefined) return [];
-  return (Array.isArray(env) ? env : Object.keys(env)).filter(
-    (name, index, names) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(name) && names.indexOf(name) === index,
-  );
-};
-
 const environmentObject = (value: JsonValue | undefined, path: string): Result<JsonObject, ConfigError> => {
   if (value === undefined) return ok({});
   if (Array.isArray(value)) {
@@ -147,8 +110,6 @@ const isAllowedRemoteUrl = (raw: string): boolean => {
   if (url.protocol === "https:") return true;
   return url.protocol === "http:" && isLoopbackHost(url.hostname);
 };
-
-const isPlaceholder = (value: string): boolean => /^\$\{[A-Za-z_][A-Za-z0-9_]*\}$/.test(value);
 
 const definitionUrl = (definition: McpServerDefinition): string | undefined => {
   if (definition.url !== undefined) return definition.url;
@@ -210,7 +171,7 @@ const desiredServer = (definition: McpServerDefinition): Result<JsonObject, Conf
     return err(configError("MCP command must not be empty", "/mcpServers"));
   if (definition.args !== undefined && !definition.args.every((arg) => typeof arg === "string"))
     return err(configError("MCP args must contain strings", "/mcpServers"));
-  let result: JsonObject = definition.configuration === undefined ? {} : (clone(definition.configuration) as JsonObject);
+  let result: JsonObject = definition.configuration === undefined ? {} : structuredClone(definition.configuration);
   if (definition.options !== undefined) result = mergeObjects(result, definition.options);
   const envResult = environmentObject(result.env, `/mcpServers/${definition.id}/env`);
   if (!envResult.ok) return envResult;
@@ -248,17 +209,9 @@ export const mergeMcpServers = (
   if (!validated.ok) return validated;
   const existingResult = serversFromModel(validated.value);
   if (!existingResult.ok) return existingResult;
-  const selected = new Set<string>();
-  let servers: JsonObject = clone(existingResult.value) as JsonObject;
-  for (const definition of definitions) {
-    if (selected.has(definition.id)) return err(configError(`Duplicate MCP server id: ${definition.id}`, `/mcpServers/${definition.id}`));
-    selected.add(definition.id);
-    const desired = desiredServer(definition);
-    if (!desired.ok) return desired;
-    const previous = servers[definition.id];
-    servers = mergeObjects(servers, { [definition.id]: isRecord(previous) ? mergeObjects(previous, desired.value) : desired.value });
-  }
-  const merged = mergeObjects(validated.value, { mcpServers: servers });
+  const patch = serverPatch(definitions, "mcpServers", desiredServer);
+  if (!patch.ok) return patch;
+  const merged = mergeObjects(validated.value, { mcpServers: patch.value });
   return codec.validate(merged);
 };
 
@@ -268,41 +221,26 @@ export const adaptKiroMcpDocument = (
   codec: StructuredConfigCodec<JsonObject> = new JsonStructuredConfigCodec<JsonObject>(),
 ): Result<McpWorkspaceAdaptation, ConfigError> => {
   const parsed = codec.parse(source);
-  if (!parsed.ok) return parsed;
-  const merged = mergeMcpServers(parsed.value.model, definitions, codec);
-  if (!merged.ok) return merged;
-  const changed = !codec.equivalent(parsed.value.model, merged.value);
-  const serialized = changed ? codec.serialize(merged.value, parsed.value.style) : ok(source.text);
-  if (!serialized.ok) return serialized;
-  const names = definitions.flatMap((definition) => environmentNames(definition.env));
-  return ok({
-    model: merged.value,
-    text: serialized.value,
-    style: parsed.value.style,
-    serverIds: Object.keys(merged.value.mcpServers as JsonObject),
-    environmentVariableNames: [...new Set(names)].sort(),
-    changed,
-  });
+  return parsed.ok ? adaptParsed(source, parsed.value, definitions, codec) : parsed;
 };
 
-const safePreview = (value: JsonValue): JsonValue => {
-  if (Array.isArray(value)) return value.map((entry) => safePreview(entry));
-  if (!isRecord(value)) return value;
-  const result: Record<string, JsonValue> = {};
-  for (const [key, entry] of Object.entries(value)) {
-    if (key === "env" && isRecord(entry)) {
-      result[key] = Object.fromEntries(Object.keys(entry).map((name) => [name, `\${${name}}`])) as JsonObject;
-      continue;
-    }
-    if (key === "headers" && isRecord(entry)) {
-      result[key] = Object.fromEntries(
-        Object.entries(entry).map(([name, header]) => [name, typeof header === "string" && isPlaceholder(header) ? header : "***"]),
-      ) as JsonObject;
-      continue;
-    }
-    result[key] = safePreview(entry);
-  }
-  return result;
+const adaptParsed = (
+  source: SourceDocument,
+  parsed: ParsedConfig<JsonObject>,
+  definitions: readonly McpServerDefinition[],
+  codec: StructuredConfigCodec<JsonObject>,
+): Result<McpWorkspaceAdaptation, ConfigError> => {
+  const merged = mergeMcpServers(parsed.model, definitions, codec);
+  if (!merged.ok) return merged;
+  const rendered = renderJson(source, parsed, merged.value, codec);
+  if (!rendered.ok) return rendered;
+  const names = definitions.flatMap((definition) => environmentNames(definition.env));
+  return ok({
+    ...rendered.value,
+    style: parsed.style,
+    serverIds: Object.keys(merged.value.mcpServers as JsonObject),
+    environmentVariableNames: [...new Set(names)].sort(),
+  });
 };
 
 export class KiroMcpWorkspaceAdapter implements ComponentAdapter<KiroMcpComponentDefinition> {
@@ -355,32 +293,31 @@ export class KiroMcpWorkspaceAdapter implements ComponentAdapter<KiroMcpComponen
   public async proposeAll(_ctx: PlanningContext, components: readonly KiroMcpComponentDefinition[]): Promise<readonly ProposedOperation[]> {
     if (!(await this.applies())) return [];
     const selected = [...components].sort((left, right) => left.id.localeCompare(right.id));
-    if (selected.length === 0) return [];
-    const primary = selected[0] as KiroMcpComponentDefinition;
+    const primary = selected[0];
+    if (primary === undefined) return [];
+    const componentIds = selected.map((component) => component.id);
     const source = await this.readSource();
     if (!source.ok) return [];
     const parsed = this.codec.parse(source.value);
     if (!parsed.ok) return [];
-    const adapted = adaptKiroMcpDocument(
+    const adapted = adaptParsed(
       source.value,
+      parsed.value,
       selected.map((component) => component.mcp),
       this.codec,
     );
     if (!adapted.ok) return [];
-    const action = adapted.value.changed ? (parsed.value.model.mcpServers === undefined ? "create" : "modify") : "preserve";
-    const preview = diffFields(safePreview(parsed.value.model), safePreview(adapted.value.model));
+    const action = jsonAction(adapted.value.changed, parsed.value.model.mcpServers !== undefined);
+    const preview = diffFields(safePreview(parsed.value.model, "kiro"), safePreview(adapted.value.model, "kiro"));
     const serverIds = selected.map((component) => component.mcp.id).join(", ");
     return [
       {
-        id: `mcp:kiro:${selected.map((component) => component.id).join("+")}`,
+        id: `mcp:kiro:${componentIds.join("+")}`,
         componentId: primary.id,
-        componentIds: selected.map((component) => component.id),
+        componentIds,
         destination: this.destination,
         action,
-        reason:
-          selected.length === 1
-            ? `Configure MCP server ${serverIds} in the Kiro workspace settings.`
-            : `Configure MCP servers ${serverIds} in the Kiro workspace settings.`,
+        reason: `Configure MCP ${selected.length === 1 ? "server" : "servers"} ${serverIds} in the Kiro workspace settings.`,
         conflict: action === "modify" ? "content-differs" : "none",
         preview,
         ...(action === "preserve" ? {} : { content: adapted.value.text }),
@@ -399,14 +336,8 @@ export class KiroMcpWorkspaceAdapter implements ComponentAdapter<KiroMcpComponen
         });
   }
 
-  private async readSource(): Promise<Result<SourceDocument, ConfigError>> {
-    try {
-      const exists = await this.fileSystem.exists(this.destination);
-      if (!exists) return ok({ path: this.destination, text: "{}\n", format: "json" });
-      return ok({ path: this.destination, text: new TextDecoder().decode(await this.fileSystem.read(this.destination)), format: "json" });
-    } catch (cause: unknown) {
-      return err(configError(cause instanceof Error ? cause.message : "Unable to read MCP settings", KIRO_MCP_SETTINGS_PATH));
-    }
+  private readSource(): Promise<Result<SourceDocument, ConfigError>> {
+    return readJsonSource(this.fileSystem, this.destination, "Unable to read MCP settings");
   }
 }
 

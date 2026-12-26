@@ -4,6 +4,7 @@ import type {
   CurrentComponentState,
   FileSystemPort,
   InspectionContext,
+  ParsedConfig,
   PlanningContext,
   ProposedOperation,
   Result,
@@ -16,6 +17,7 @@ import type {
 } from "../../domain/index.js";
 import { asSafeProjectPath, err, ok } from "../../domain/index.js";
 import { JsonStructuredConfigCodec, diffFields } from "../../domain/index.js";
+import { configError as schemaError, jsonAction, readJsonSource, renderJson } from "./json-document.js";
 
 export const KIRO_HOOKS_PATH = ".kiro/hooks";
 
@@ -77,15 +79,7 @@ export interface AgentHookAdaptation {
 }
 
 const isValidId = (id: string): boolean => /^[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(id);
-const configError = (message: string, path = KIRO_HOOKS_PATH): ConfigError => ({
-  code: "CONFIG_SCHEMA",
-  message,
-  path,
-  location: "1:1",
-  line: 1,
-  column: 1,
-  recoverability: "none",
-});
+const configError = (message: string): ConfigError => schemaError(message, KIRO_HOOKS_PATH);
 
 const isValidMatcher = (matcher: string): boolean => {
   try {
@@ -144,19 +138,27 @@ export const adaptAgentHookDocument = (
   const validated = validateAgentHook(definition);
   if (!validated.ok) return validated;
   const parsed = codec.parse(source);
-  if (!parsed.ok) return parsed;
+  return parsed.ok ? adaptParsed(source, parsed.value, definition, codec) : parsed;
+};
+
+const adaptParsed = (
+  source: SourceDocument,
+  parsed: ParsedConfig<JsonObject>,
+  definition: AgentHookDefinition,
+  codec: StructuredConfigCodec<JsonObject>,
+): Result<AgentHookAdaptation, ConfigError> => {
   const desired = agentHookModel(definition);
-  const merged: JsonObject = { ...parsed.value.model, ...desired };
+  const merged: JsonObject = { ...parsed.model, ...desired };
   const validatedModel = codec.validate(merged);
   if (!validatedModel.ok) return validatedModel;
-  const changed = !codec.equivalent(parsed.value.model, validatedModel.value);
-  const serialized = changed ? codec.serialize(validatedModel.value, parsed.value.style) : ok(source.text);
-  if (!serialized.ok) return serialized;
+  const rendered = renderJson(source, parsed, validatedModel.value, codec);
+  if (!rendered.ok) return rendered;
   return ok({
-    model: validatedModel.value,
-    text: serialized.value,
-    changed,
-    conflict: changed && source.text.trim().length > 0 && source.text.trim() !== "{}" ? ("content-differs" as const) : ("none" as const),
+    ...rendered.value,
+    conflict:
+      rendered.value.changed && source.text.trim().length > 0 && source.text.trim() !== "{}"
+        ? ("content-differs" as const)
+        : ("none" as const),
   });
 };
 
@@ -200,7 +202,7 @@ export class KiroHookAdapter implements ComponentAdapter<AgentHookComponentDefin
     components: readonly AgentHookComponentDefinition[],
   ): Promise<readonly ProposedOperation[]> {
     if (!(await this.applies())) return [];
-    const selected = [...components].filter((component) => this.supports(component)).sort((left, right) => left.id.localeCompare(right.id));
+    const selected = components.filter((component) => this.supports(component)).sort((left, right) => left.id.localeCompare(right.id));
     const operations: ProposedOperation[] = [];
     for (const component of selected) {
       const destination = this.destinationFor(component.hook.id);
@@ -208,10 +210,9 @@ export class KiroHookAdapter implements ComponentAdapter<AgentHookComponentDefin
       if (!source.ok) return [];
       const parsed = this.codec.parse(source.value);
       if (!parsed.ok) return [];
-      const adapted = adaptAgentHookDocument(source.value, component.hook, this.codec);
+      const adapted = adaptParsed(source.value, parsed.value, component.hook, this.codec);
       if (!adapted.ok) return [];
-      const existed = source.value.text.trim().length > 0 && source.value.text.trim() !== "{}";
-      const action = adapted.value.changed ? (existed ? "modify" : "create") : "preserve";
+      const action = jsonAction(adapted.value.changed, adapted.value.conflict === "content-differs");
       operations.push({
         id: `hook:kiro:${component.id}`,
         componentId: component.id,
@@ -243,13 +244,8 @@ export class KiroHookAdapter implements ComponentAdapter<AgentHookComponentDefin
     return destination.value;
   }
 
-  private async readSource(destination: SafeProjectPath): Promise<Result<SourceDocument, ConfigError>> {
-    try {
-      if (!(await this.fileSystem.exists(destination))) return ok({ path: destination, text: "{}\n", format: "json" });
-      return ok({ path: destination, text: new TextDecoder().decode(await this.fileSystem.read(destination)), format: "json" });
-    } catch (cause: unknown) {
-      return err(configError(cause instanceof Error ? cause.message : "Unable to read the agent hook file", destination));
-    }
+  private readSource(destination: SafeProjectPath): Promise<Result<SourceDocument, ConfigError>> {
+    return readJsonSource(this.fileSystem, destination, "Unable to read the agent hook file");
   }
 }
 

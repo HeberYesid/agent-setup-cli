@@ -6,7 +6,7 @@ import type {
   FileSystemPort,
   InspectionContext,
   JsonObject,
-  JsonValue,
+  ParsedConfig,
   PlanningContext,
   ProposedOperation,
   Result,
@@ -19,6 +19,8 @@ import { agentLabel, asSafeProjectPath, diffFields, err, JsonStructuredConfigCod
 import type { AgentTargetResolver } from "./agent-targets.js";
 import type { KiroMcpComponentDefinition, McpServerDefinition, McpTransport } from "./kiro-mcp-adapter.js";
 import { resolveMcpTransport } from "./kiro-mcp-adapter.js";
+import { configError, isRecord, jsonAction, readJsonSource, renderJson } from "./json-document.js";
+import { environmentNames, mergeObjects, safePreview, serverPatch } from "./mcp-json.js";
 
 export const CLAUDE_MCP_PATH = ".mcp.json";
 export const OPENCODE_CONFIG_PATH = "opencode.json";
@@ -40,40 +42,9 @@ export interface McpJsonDialect {
   server(transport: McpTransport, definition: McpServerDefinition): JsonObject;
 }
 
-const isRecord = (value: JsonValue | undefined): value is JsonObject =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
-const clone = (value: JsonValue): JsonValue =>
-  Array.isArray(value)
-    ? value.map(clone)
-    : isRecord(value)
-      ? (Object.fromEntries(Object.entries(value).map(([key, child]) => [key, clone(child)])) as JsonObject)
-      : value;
-const mergeObjects = (base: JsonObject, patch: JsonObject): JsonObject => {
-  const result: Record<string, JsonValue> = Object.fromEntries(Object.entries(base).map(([key, value]) => [key, clone(value)]));
-  for (const [key, value] of Object.entries(patch)) {
-    const current = result[key];
-    result[key] = isRecord(current) && isRecord(value) ? mergeObjects(current, value) : clone(value);
-  }
-  return result;
-};
-const configErrorFor = (message: string, path: string): ConfigError => ({
-  code: "CONFIG_SCHEMA",
-  message,
-  path,
-  location: "1:1",
-  line: 1,
-  column: 1,
-  recoverability: "none",
-});
-
-const isValidName = (name: string): boolean => /^[A-Za-z_][A-Za-z0-9_]*$/.test(name);
-
 /** Environment variable names declared by a component, without any value. */
 export const mcpEnvironmentNames = (definition: McpServerDefinition): readonly string[] => {
-  const env = definition.env;
-  if (env === undefined) return [];
-  const names = Array.isArray(env) ? env : Object.keys(env);
-  return names.filter((name, index) => isValidName(name) && names.indexOf(name) === index);
+  return environmentNames(definition.env);
 };
 
 const placeholderPattern = /^\$\{([A-Za-z_][A-Za-z0-9_]*)\}$/;
@@ -150,23 +121,16 @@ export const mergeMcpJsonServers = (
   if (!validated.ok) return validated;
   const container = validated.value[dialect.containerKey];
   if (container !== undefined && !isRecord(container))
-    return err(configErrorFor(`${dialect.containerKey} must be an object`, `/${dialect.containerKey}`));
-  let servers: JsonObject = container === undefined ? {} : (clone(container) as JsonObject);
-  const seen = new Set<string>();
-  for (const definition of definitions) {
-    if (seen.has(definition.id))
-      return err(configErrorFor(`Duplicate MCP server id: ${definition.id}`, `/${dialect.containerKey}/${definition.id}`));
-    seen.add(definition.id);
+    return err(configError(`${dialect.containerKey} must be an object`, `/${dialect.containerKey}`));
+  const patch = serverPatch(definitions, dialect.containerKey, (definition) => {
     const transport = resolveMcpTransport(definition);
-    if (!transport.ok) return transport;
-    const desired = dialect.server(transport.value, definition);
-    const previous = servers[definition.id];
-    servers = mergeObjects(servers, { [definition.id]: isRecord(previous) ? mergeObjects(previous, desired) : desired });
-  }
+    return transport.ok ? ok(dialect.server(transport.value, definition)) : transport;
+  });
+  if (!patch.ok) return patch;
   const defaults = dialect.documentDefaults ?? {};
   // Root defaults such as `$schema` are only added when absent; a user value is never overwritten.
   const missingDefaults = Object.fromEntries(Object.entries(defaults).filter(([key]) => validated.value[key] === undefined)) as JsonObject;
-  return codec.validate(mergeObjects(validated.value, { ...missingDefaults, [dialect.containerKey]: servers }));
+  return codec.validate(mergeObjects(validated.value, { ...missingDefaults, [dialect.containerKey]: patch.value }));
 };
 
 export const adaptMcpJsonDocument = (
@@ -176,44 +140,25 @@ export const adaptMcpJsonDocument = (
   codec: StructuredConfigCodec<JsonObject> = new JsonStructuredConfigCodec<JsonObject>(),
 ): Result<McpJsonAdaptation, ConfigError> => {
   const parsed = codec.parse(source);
-  if (!parsed.ok) return parsed;
-  const merged = mergeMcpJsonServers(parsed.value.model, definitions, dialect, codec);
-  if (!merged.ok) return merged;
-  const changed = !codec.equivalent(parsed.value.model, merged.value);
-  const serialized = changed ? codec.serialize(merged.value, parsed.value.style) : ok(source.text);
-  if (!serialized.ok) return serialized;
-  const container = merged.value[dialect.containerKey];
-  return ok({
-    model: merged.value,
-    text: serialized.value,
-    serverIds: isRecord(container) ? Object.keys(container) : [],
-    changed,
-  });
+  return parsed.ok ? adaptParsed(source, parsed.value, definitions, dialect, codec) : parsed;
 };
 
-const safePreview = (value: JsonValue): JsonValue => {
-  if (Array.isArray(value)) return value.map(safePreview);
-  if (!isRecord(value)) return value;
-  const result: Record<string, JsonValue> = {};
-  for (const [key, entry] of Object.entries(value)) {
-    if ((key === "env" || key === "environment") && isRecord(entry)) {
-      result[key] = Object.fromEntries(Object.keys(entry).map((name) => [name, `\${${name}}`])) as JsonObject;
-      continue;
-    }
-    if (key === "headers" && isRecord(entry)) {
-      result[key] = Object.fromEntries(
-        Object.entries(entry).map(([name, header]) => [
-          name,
-          typeof header === "string" && (placeholderPattern.test(header) || /^\{env:[A-Za-z_][A-Za-z0-9_]*\}$/.test(header))
-            ? header
-            : "***",
-        ]),
-      ) as JsonObject;
-      continue;
-    }
-    result[key] = safePreview(entry);
-  }
-  return result;
+const adaptParsed = (
+  source: SourceDocument,
+  parsed: ParsedConfig<JsonObject>,
+  definitions: readonly McpServerDefinition[],
+  dialect: McpJsonDialect,
+  codec: StructuredConfigCodec<JsonObject>,
+): Result<McpJsonAdaptation, ConfigError> => {
+  const merged = mergeMcpJsonServers(parsed.model, definitions, dialect, codec);
+  if (!merged.ok) return merged;
+  const rendered = renderJson(source, parsed, merged.value, codec);
+  if (!rendered.ok) return rendered;
+  const container = merged.value[dialect.containerKey];
+  return ok({
+    ...rendered.value,
+    serverIds: isRecord(container) ? Object.keys(container) : [],
+  });
 };
 
 /** Writes the MCP section of one agent's JSON configuration. It never starts an MCP server. */
@@ -261,30 +206,32 @@ export class McpJsonWorkspaceAdapter implements ComponentAdapter<KiroMcpComponen
     const selected = [...components].sort((left, right) => left.id.localeCompare(right.id));
     const primary = selected[0];
     if (primary === undefined) return [];
+    const componentIds = selected.map((component) => component.id);
     const source = await this.readSource();
     if (!source.ok) return [];
     const parsed = this.codec.parse(source.value);
     if (!parsed.ok) return [];
-    const adapted = adaptMcpJsonDocument(
+    const adapted = adaptParsed(
       source.value,
+      parsed.value,
       selected.map((component) => component.mcp),
       this.dialect,
       this.codec,
     );
     if (!adapted.ok) return [];
     const existed = parsed.value.model[this.dialect.containerKey] !== undefined;
-    const action = adapted.value.changed ? (existed ? "modify" : "create") : "preserve";
+    const action = jsonAction(adapted.value.changed, existed);
     const serverIds = selected.map((component) => component.mcp.id).join(", ");
     return [
       {
-        id: `mcp:${this.dialect.agent}:${selected.map((component) => component.id).join("+")}`,
+        id: `mcp:${this.dialect.agent}:${componentIds.join("+")}`,
         componentId: primary.id,
-        componentIds: selected.map((component) => component.id),
+        componentIds,
         destination: this.destination,
         action,
         reason: `Configure MCP ${selected.length === 1 ? "server" : "servers"} ${serverIds} for ${agentLabel(this.dialect.agent)} in ${this.dialect.destination}.`,
         conflict: action === "modify" ? "content-differs" : "none",
-        preview: diffFields(safePreview(parsed.value.model), safePreview(adapted.value.model)),
+        preview: diffFields(safePreview(parsed.value.model, "portable"), safePreview(adapted.value.model, "portable")),
         ...(action === "preserve" ? {} : { content: adapted.value.text }),
       },
     ];
@@ -301,14 +248,8 @@ export class McpJsonWorkspaceAdapter implements ComponentAdapter<KiroMcpComponen
         });
   }
 
-  private async readSource(): Promise<Result<SourceDocument, ConfigError>> {
-    try {
-      const exists = await this.fileSystem.exists(this.destination);
-      const text = exists ? new TextDecoder().decode(await this.fileSystem.read(this.destination)) : "{}\n";
-      return ok({ path: this.destination, text, format: "json" });
-    } catch (cause: unknown) {
-      return err(configErrorFor(cause instanceof Error ? cause.message : "Unable to read the MCP configuration", this.dialect.destination));
-    }
+  private readSource(): Promise<Result<SourceDocument, ConfigError>> {
+    return readJsonSource(this.fileSystem, this.destination, "Unable to read the MCP configuration");
   }
 }
 

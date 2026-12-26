@@ -7,6 +7,7 @@ import type {
   InspectionContext,
   JsonObject,
   JsonValue,
+  ParsedConfig,
   PlanningContext,
   ProposedOperation,
   Result,
@@ -19,6 +20,7 @@ import { agentLabel, asSafeProjectPath, diffFields, err, JsonStructuredConfigCod
 import type { AgentTargetResolver } from "./agent-targets.js";
 import type { AgentHookAction, AgentHookComponentDefinition, AgentHookDefinition, AgentHookTrigger } from "./kiro-hook-adapter.js";
 import { validateAgentHook } from "./kiro-hook-adapter.js";
+import { configError, isRecord, jsonAction, readJsonSource, renderJson } from "./json-document.js";
 
 export const CLAUDE_SETTINGS_PATH = ".claude/settings.json";
 export const CODEX_HOOKS_PATH = ".codex/hooks.json";
@@ -79,18 +81,6 @@ export const codexHooksProfile: HooksJsonProfile = {
   supportsAction: (action) => action.type === "command",
 };
 
-const isRecord = (value: JsonValue | undefined): value is JsonObject =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
-const configError = (message: string, path: string): ConfigError => ({
-  code: "CONFIG_SCHEMA",
-  message,
-  path,
-  location: "1:1",
-  line: 1,
-  column: 1,
-  recoverability: "none",
-});
-
 /** Ownership marker carried in `statusMessage`, the only free-text field both agents accept. */
 export const hookOwnershipMarker = (id: string): string => `auto-ai-setup:${id}`;
 
@@ -135,8 +125,17 @@ export const adaptHooksJsonDocument = (
   codec: StructuredConfigCodec<JsonObject> = new JsonStructuredConfigCodec<JsonObject>(),
 ): Result<HooksJsonAdaptation, ConfigError> => {
   const parsed = codec.parse(source);
-  if (!parsed.ok) return parsed;
-  const root = parsed.value.model;
+  return parsed.ok ? adaptParsed(source, parsed.value, definitions, profile, codec) : parsed;
+};
+
+const adaptParsed = (
+  source: SourceDocument,
+  parsed: ParsedConfig<JsonObject>,
+  definitions: readonly AgentHookDefinition[],
+  profile: HooksJsonProfile,
+  codec: StructuredConfigCodec<JsonObject>,
+): Result<HooksJsonAdaptation, ConfigError> => {
+  const root = parsed.model;
   const existingHooks = root.hooks;
   if (existingHooks !== undefined && !isRecord(existingHooks)) return err(configError("hooks must be an object", "/hooks"));
   const hooks: Record<string, JsonValue> = { ...(existingHooks ?? {}) };
@@ -169,10 +168,9 @@ export const adaptHooksJsonDocument = (
   const merged: JsonObject = written.length === 0 ? root : { ...root, hooks: hooks as JsonObject };
   const validatedModel = codec.validate(merged);
   if (!validatedModel.ok) return validatedModel;
-  const changed = !codec.equivalent(root, validatedModel.value);
-  const serialized = changed ? codec.serialize(validatedModel.value, parsed.value.style) : ok(source.text);
-  if (!serialized.ok) return serialized;
-  return ok({ model: validatedModel.value, text: serialized.value, changed, conflict, hookIds: written, skipped });
+  const rendered = renderJson(source, parsed, validatedModel.value, codec);
+  if (!rendered.ok) return rendered;
+  return ok({ ...rendered.value, conflict, hookIds: written, skipped });
 };
 
 /**
@@ -199,13 +197,13 @@ export class HooksJsonAdapter implements ComponentAdapter<AgentHookComponentDefi
     return component.type === "agent-hook" && component.hook !== undefined && validateAgentHook(component.hook).ok;
   }
 
-  private async applies(component: AgentHookComponentDefinition): Promise<boolean> {
-    if (!(await this.targets.handles(this.profile.agent, "agent-hook"))) return false;
+  private supportsHook(component: AgentHookComponentDefinition): boolean {
     return this.profile.event(component.hook.trigger) !== undefined && this.profile.supportsAction(component.hook.action);
   }
 
   public async inspect(_ctx: InspectionContext, component: AgentHookComponentDefinition): Promise<CurrentComponentState> {
-    if (!(await this.applies(component))) return { present: false, destinations: [] };
+    if (!(await this.targets.handles(this.profile.agent, "agent-hook")) || !this.supportsHook(component))
+      return { present: false, destinations: [] };
     const source = await this.readSource();
     if (!source.ok) return { present: false, destinations: [this.destination] };
     const adapted = adaptHooksJsonDocument(source.value, [component.hook], this.profile, this.codec);
@@ -222,30 +220,31 @@ export class HooksJsonAdapter implements ComponentAdapter<AgentHookComponentDefi
     components: readonly AgentHookComponentDefinition[],
   ): Promise<readonly ProposedOperation[]> {
     if (!(await this.targets.handles(this.profile.agent, "agent-hook"))) return [];
-    const selected: AgentHookComponentDefinition[] = [];
-    for (const component of components) if (this.supports(component) && (await this.applies(component))) selected.push(component);
+    const selected = components.filter((component) => this.supports(component) && this.supportsHook(component));
     selected.sort((left, right) => left.id.localeCompare(right.id));
     const primary = selected[0];
     if (primary === undefined) return [];
+    const componentIds = selected.map((component) => component.id);
     const source = await this.readSource();
     if (!source.ok) return [];
     const parsed = this.codec.parse(source.value);
     if (!parsed.ok) return [];
-    const adapted = adaptHooksJsonDocument(
+    const adapted = adaptParsed(
       source.value,
+      parsed.value,
       selected.map((component) => component.hook),
       this.profile,
       this.codec,
     );
     if (!adapted.ok) return [];
     const existed = source.value.text.trim().length > 0 && source.value.text.trim() !== "{}";
-    const action = adapted.value.changed ? (existed ? "modify" : "create") : "preserve";
+    const action = jsonAction(adapted.value.changed, existed);
     const hookIds = selected.map((component) => component.hook.id).join(", ");
     return [
       {
-        id: `hook:${this.profile.agent}:${selected.map((component) => component.id).join("+")}`,
+        id: `hook:${this.profile.agent}:${componentIds.join("+")}`,
         componentId: primary.id,
-        componentIds: selected.map((component) => component.id),
+        componentIds,
         destination: this.destination,
         action,
         reason: `Register the managed ${selected.length === 1 ? "hook" : "hooks"} ${hookIds} for ${agentLabel(this.profile.agent)} in ${this.profile.destination}; auto-ai-setup writes the configuration and never runs it.`,
@@ -267,14 +266,8 @@ export class HooksJsonAdapter implements ComponentAdapter<AgentHookComponentDefi
         });
   }
 
-  private async readSource(): Promise<Result<SourceDocument, ConfigError>> {
-    try {
-      const exists = await this.fileSystem.exists(this.destination);
-      const text = exists ? new TextDecoder().decode(await this.fileSystem.read(this.destination)) : "{}\n";
-      return ok({ path: this.destination, text, format: "json" });
-    } catch (cause: unknown) {
-      return err(configError(cause instanceof Error ? cause.message : "Unable to read the hook configuration", this.profile.destination));
-    }
+  private readSource(): Promise<Result<SourceDocument, ConfigError>> {
+    return readJsonSource(this.fileSystem, this.destination, "Unable to read the hook configuration");
   }
 }
 

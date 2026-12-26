@@ -1,5 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
+  JsonStructuredConfigCodec,
   AGENT_IDS,
   AGENT_DESCRIPTORS,
   DEFERRED_AGENTS,
@@ -8,7 +9,7 @@ import {
   asCanonicalPath,
   asSafeProjectPath,
 } from "../src/domain/index.js";
-import type { AgentId, SourceDocument } from "../src/domain/index.js";
+import type { AgentId, JsonObject, SourceDocument } from "../src/domain/index.js";
 import {
   CLAUDE_MCP_PATH,
   CLAUDE_RULES_PATH,
@@ -175,6 +176,55 @@ describe("agent target detection", () => {
   it("targets no agent when the project has no agent footprint", async () => {
     const targets = await createAgentTargetResolver(new FakeFileSystem()).targets();
     expect(targets.size).toBe(0);
+  });
+});
+
+describe("JSON configuration planning", () => {
+  it("parses each destination once per proposal, including batches", async () => {
+    const codec = new JsonStructuredConfigCodec<JsonObject>();
+    const parse = vi.spyOn(codec, "parse");
+    const fs = new FakeFileSystem();
+    for (const adapter of [
+      createClaudeCodeMcpAdapter(fs, all, codec),
+      createOpenCodeMcpAdapter(fs, all, codec),
+      createKiroMcpWorkspaceAdapter(fs, codec, all),
+    ]) {
+      parse.mockClear();
+      const operations = await adapter.proposeAll(ctx, [stdioServer, remoteServer]);
+      expect(operations).toHaveLength(1);
+      expect(operations[0]?.componentIds).toEqual([remoteServer.id, stdioServer.id]);
+      expect(parse).toHaveBeenCalledTimes(1);
+    }
+    parse.mockClear();
+    await createKiroHookAdapter(fs, codec, all).proposeAll(ctx, [commandHook]);
+    expect(parse).toHaveBeenCalledTimes(1);
+    parse.mockClear();
+    await createClaudeCodeHookAdapter(fs, all, codec).proposeAll(ctx, [commandHook]);
+    expect(parse).toHaveBeenCalledTimes(1);
+  });
+
+  it("preserves nested user fields and replaces arrays when merging multiple servers", () => {
+    const original = {
+      mcpServers: {
+        files: { args: ["old"], env: { KEEP: "custom" } },
+        docs: { headers: { Accept: "application/json" } },
+        other: { command: "keep" },
+      },
+    };
+    const result = adaptMcpJsonDocument(
+      source(CLAUDE_MCP_PATH, JSON.stringify(original)),
+      [stdioServer.mcp, remoteServer.mcp],
+      claudeCodeMcpDialect,
+    );
+    if (!result.ok) throw new Error(result.error.message);
+    expect(result.value.model.mcpServers).toMatchObject({
+      files: { args: stdioServer.mcp.args, env: { KEEP: "custom", FILES_TOKEN: "${FILES_TOKEN}" } },
+      docs: { headers: { Accept: "application/json", Authorization: "${DOCS_TOKEN}" } },
+      other: original.mcpServers.other,
+    });
+    const text = JSON.stringify(result.value.model, null, "\t").replaceAll("\n", "\r\n");
+    const repeated = adaptMcpJsonDocument(source(CLAUDE_MCP_PATH, text), [remoteServer.mcp, stdioServer.mcp], claudeCodeMcpDialect);
+    expect(repeated).toMatchObject({ ok: true, value: { changed: false, text } });
   });
 });
 
