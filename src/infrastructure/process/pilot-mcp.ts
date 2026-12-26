@@ -18,11 +18,13 @@ import {
 import { NodeTransactionalFileSystem } from "../fs/index.js";
 import { PersistentTransactionEngine } from "../transaction/engine.js";
 import { importChrome, launcher, parseObject, pilotTargets, profilePath, readProfile, selectedAgents } from "../agent/pilot-profile.js";
+import { parseProjectSelection } from "../../application/session/project-selection.js";
+import { fingerprintApproval } from "../../application/session/plan-preview.js";
 
 const digest = (text: string) => createHash("sha256").update(text).digest("hex") as Sha256;
 const checkedPath = (path: string) => {
   const checked = asSafeProjectPath(path);
-  if (!checked.ok) throw new Error("Ruta no admitida.");
+  if (!checked.ok) throw new Error("Unsupported path.");
   return checked.value;
 };
 const scriptDigest = "88d6e2e3ee577a0ea7cc930e26c3dcc76297b7d683dc31adac9e97cc49aa0db6";
@@ -32,9 +34,9 @@ export async function pilotMcp(args: readonly string[], methodOnly = false) {
   for (let i = 0; i < args.length; i++) {
     const key = args[i] ?? "";
     if (!["--path", "--agents", "--apply", "--t3", "--check", "--methodology"].includes(key) || options.has(key))
-      throw new Error("Opción inválida o repetida para " + command + ".");
+      throw new Error("Invalid or duplicate option for " + command + ".");
     const value = key === "--methodology" || key === "--t3" || key === "--check" ? "true" : args[++i];
-    if (!value || value.startsWith("--")) throw new Error("Falta valor para " + key);
+    if (!value || value.startsWith("--")) throw new Error("Missing value for " + key);
     options.set(key, value);
   }
   const requested = options.get("--path");
@@ -43,16 +45,16 @@ export async function pilotMcp(args: readonly string[], methodOnly = false) {
     !requested ||
     ["--check", "--apply", "--t3"].filter((k) => options.has(k)).length > 1
   )
-    throw new Error("Uso: " + subcommandUsage[command]);
+    throw new Error("Usage: " + subcommandUsage[command]);
   const canonical = asCanonicalPath(await realpath(requested));
   if (!canonical.ok || [...canonical.value].some((char) => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127))
-    throw new Error("Ruta de proyecto inválida.");
+    throw new Error("Invalid project path.");
   const root = canonical.value;
   const fileSystem = new NodeTransactionalFileSystem(root);
   const inputs = new Map<string, string | null>();
   const read = async (path: string) => {
     const safe = checkedPath(path);
-    if (!(await fileSystem.validateContained(safe)).ok) throw new Error("Destino inseguro: " + path);
+    if (!(await fileSystem.validateContained(safe)).ok) throw new Error("Unsafe destination: " + path);
     const text = (await fileSystem.exists(safe))
       ? new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(await fileSystem.read(safe))
       : undefined;
@@ -85,28 +87,35 @@ export async function pilotMcp(args: readonly string[], methodOnly = false) {
   let id = "metodologia";
   if (!methodOnly) {
     const script = await read(launcher);
-    if (!script || digest(script.replaceAll("\r\n", "\n").trim()) !== scriptDigest)
-      throw new Error("El lanzador de Chrome está ausente o difiere del piloto revisado.");
+    if (!script || digest(script.replaceAll("\r\n", "\n").trim()) !== scriptDigest) throw new Error("Chrome launcher missing or changed.");
     const packageText = (await read("package.json")) ?? "{}";
     const pkg = parseObject(packageText);
     const deps = pkg.devDependencies;
     if (typeof deps !== "object" || !deps || !("chrome-devtools-mcp" in deps) || deps["chrome-devtools-mcp"] !== "1.17.0")
-      throw new Error("Se requiere la dependencia local chrome-devtools-mcp 1.17.0 del piloto.");
+      throw new Error("Required local dependency: chrome-devtools-mcp 1.17.0.");
     const beforeProfile = await read(profilePath);
-    const saved = beforeProfile === undefined ? undefined : readProfile(beforeProfile);
+    const selection = beforeProfile === undefined ? undefined : parseProjectSelection(beforeProfile);
+    const chromeTool = "chrome-devtools-mcp";
+    const tools = selection?.data.tools ?? [];
+    if (!Array.isArray(tools) || tools.some((tool) => typeof tool !== "string"))
+      throw new Error("Incompatible profile. Expected a list of tool names.");
+    let saved: ReturnType<typeof readProfile> | undefined;
+    if (selection?.data.mcp !== undefined) {
+      if (!tools.includes(chromeTool)) throw new Error("Incompatible profile. Missing Chrome DevTools.");
+      saved = readProfile(JSON.stringify({ ...selection.data, tools: [chromeTool] }));
+    }
     id = saved?.id ?? importChrome((await read(".mcp.json")) ?? "{}");
     const local = { command: "node", args: [join(root, launcher)] };
     if (options.has("--t3")) return { mcpServers: { [id]: local } };
-    if (!explicit) agents = selectedAgents(saved?.agents);
-    if (saved && saved.agents.some((agent) => !agents.includes(agent)))
-      throw new Error("No se retiran destinos existentes durante la importación.");
-    const profile = { ...(saved?.data ?? { schemaVersion: 1, tools: ["chrome-devtools-mcp"], mcp: [id] }), agents };
+    if (!explicit) agents = selectedAgents(selection?.agents);
+    if (saved && saved.agents.some((agent) => !agents.includes(agent))) throw new Error("Import cannot remove existing targets.");
+    const profile = { ...(selection?.data ?? { schemaVersion: 1 }), tools: [...new Set([...tools, chromeTool])], mcp: [id], agents };
     if (!saved || agents.length !== saved.agents.length) propose(profilePath, beforeProfile, JSON.stringify(profile, null, 2) + "\n");
     for (const agent of agents) {
       const target = pilotTargets[agent];
-      if (!target) throw new Error("Destino no disponible para Chrome: " + agent);
+      if (!target) throw new Error("Unsupported Chrome target: " + agent);
       if (agent === "opencode" && (await read("opencode.jsonc")) !== undefined)
-        throw new Error("Revisa opencode.jsonc antes de crear opencode.json.");
+        throw new Error("Review opencode.jsonc before creating opencode.json.");
       const before = await read(target.path);
       const server = { id, command: "node", args: agent === "codex" ? local.args : [launcher], startupTimeoutSeconds: 60 };
       const after = target.render({ path: checkedPath(target.path), format: "json", text: before ?? "" }, server);
@@ -121,7 +130,7 @@ export async function pilotMcp(args: readonly string[], methodOnly = false) {
       const locks = new Set<string>();
       for (const lock of packageManagerLocks) {
         const path = checkedPath(lock);
-        if (!(await fileSystem.validateContained(path)).ok) throw Error("Lockfile inseguro: " + lock);
+        if (!(await fileSystem.validateContained(path)).ok) throw Error("Unsafe lockfile: " + lock);
         if (await fileSystem.exists(path)) locks.add(lock);
       }
       resolveManager(pkg.packageManager, locks);
@@ -131,18 +140,22 @@ export async function pilotMcp(args: readonly string[], methodOnly = false) {
     if ((await read("scripts/mcp-sync.mjs")) !== undefined) {
       const engine = (deps as Record<string, unknown>)["auto-ai-setup"];
       if (typeof engine !== "string" || !/^(?:0\.1\.0|file:(?:.*[/\\])?auto-ai-setup-0\.1\.0\.tgz)$/.test(engine))
-        throw Error("Instala primero auto-ai-setup 0.1.0 desde el paquete privado.");
+        throw Error("Install auto-ai-setup 0.1.0 from the private package first.");
       const scripts = pkg.scripts;
       if (scripts && typeof scripts === "object" && "ai:update" in scripts) {
         const previous = "pnpm update --latest --save-exact agent-browser chrome-devtools-mcp ctx7 supabase vercel";
         if (scripts["ai:update"] === previous) {
           scripts["ai:update"] = "node scripts/ai.mjs update";
           propose("package.json", packageText, JSON.stringify(pkg, null, 2) + "\n");
-        } else if (scripts["ai:update"] !== "node scripts/ai.mjs update") throw Error("Revisa el acceso personalizado ai:update.");
+        } else if (scripts["ai:update"] !== "node scripts/ai.mjs update") throw Error("Review the custom ai:update script.");
       }
     }
   }
   if (methodOnly || options.has("--methodology")) {
+    if (methodOnly && !explicit) {
+      const stored = await read(profilePath);
+      if (stored !== undefined) agents = [...(parseProjectSelection(stored).agents ?? [])];
+    }
     await methodology(
       agents,
       async (path) => {
@@ -163,7 +176,7 @@ export async function pilotMcp(args: readonly string[], methodOnly = false) {
   const fingerprint = digest(JSON.stringify({ root, agents, id, inputs: [...inputs], changes }));
   const preview = { agents, ...(methodOnly ? {} : { server: id, launcher }), files, fingerprint };
   if (!options.has("--apply")) return { ...preview, status: files.length ? "pending" : "current" };
-  if (options.get("--apply") !== fingerprint) throw new Error("La vista previa cambió. Revisa el plan de nuevo.");
+  if (options.get("--apply") !== fingerprint) throw new Error("Preview changed. Review the plan again.");
   if (!files.length) return { ...preview, status: "current" };
   const built = await createChangePlanner().build({
     root,
@@ -176,15 +189,9 @@ export async function pilotMcp(args: readonly string[], methodOnly = false) {
     now: new Date().toISOString(),
   });
   if (!built.ok) throw new Error(built.error.message);
-  const approved = createApprovedPlan(built.value, {
-    planHash: built.value.planHash,
-    globalApproved: true,
-    conflicts: {},
-    incompatibleComponents: [],
-    networkOperations: [],
-  });
+  const approved = createApprovedPlan(built.value, fingerprintApproval(built.value));
   if (!approved.ok) throw new Error(approved.error.message);
   const result = await new PersistentTransactionEngine({ fileSystem, fileContents }).apply(approved.value, new AbortController().signal);
-  if (result.status !== "committed") throw new Error("Transacción " + command + " " + result.status + ". " + result.errors.join(" "));
+  if (result.status !== "committed") throw new Error("Transaction " + command + " " + result.status + ". " + result.errors.join(" "));
   return { ...preview, status: "applied" };
 }

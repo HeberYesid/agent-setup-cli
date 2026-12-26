@@ -85,7 +85,7 @@ it("rejects changed input after consent and leaves manual edits alone", async ()
   const { args, toml, original, root } = await fixture();
   const plan = await preview(args);
   await writeFile(toml, original + "# user");
-  await expect(pilotMcp([...args, "--apply", plan.fingerprint])).rejects.toThrow(/cambió/);
+  await expect(pilotMcp([...args, "--apply", plan.fingerprint])).rejects.toThrow(/changed/);
   expect(await readFile(toml, "utf8")).toBe(original + "# user");
   expect(await readdir(root)).not.toContain(".ai");
 });
@@ -94,15 +94,15 @@ it.each(["[mcp_servers.chrome-devtools]", "[mcp_servers.'chrome_devtools']", "# 
   async (extra) => {
     const { args, toml, original } = await fixture();
     await writeFile(toml, original + extra);
-    await expect(pilotMcp(args)).rejects.toThrow(/ambigua/);
+    await expect(pilotMcp(args)).rejects.toThrow(/ambiguous/);
   },
 );
 it("rejects duplicate aliases and modified launchers", async () => {
   const { root, args } = await fixture();
   await writeFile(join(root, ".mcp.json"), JSON.stringify({ mcpServers: { chrome_devtools: chrome, "chrome-devtools": chrome } }));
-  await expect(pilotMcp(args)).rejects.toThrow(/ambiguo/);
+  await expect(pilotMcp(args)).rejects.toThrow(/ambiguous/);
   await writeFile(join(root, launcher), "throw new Error()");
-  await expect(pilotMcp(args)).rejects.toThrow(/lanzador/);
+  await expect(pilotMcp(args)).rejects.toThrow(/launcher/);
 });
 it("exports T3 only and does not infer a harness", async () => {
   const { root } = await fixture();
@@ -115,7 +115,7 @@ it("exports T3 only and does not infer a harness", async () => {
 it("bloquea un escritor del piloto modificado antes de tocar el TOML", async () => {
   const { root, args, toml, original } = await fixture();
   await writeFile(join(root, "scripts/mcp-sync.mjs"), "// manual");
-  await expect(pilotMcp(args)).rejects.toThrow(/personalizado/);
+  await expect(pilotMcp(args)).rejects.toThrow(/custom/);
   expect(await readFile(toml, "utf8")).toBe(original);
 });
 
@@ -136,12 +136,33 @@ it("instala metodología sin herramientas, conserva el catálogo y agrupa las re
   expect(rules.match(/metodologia:begin/g)).toHaveLength(1);
   expect(await pilotMcp(args, true)).toMatchObject({ files: [] });
   await writeFile(join(root, "AGENTS.md"), rules.replace("Consulta", "Manual"));
-  await expect(pilotMcp(args, true)).rejects.toThrow(/conflicto/);
+  await expect(pilotMcp(args, true)).rejects.toThrow(/conflict/);
 });
 it("admite metodología sin agente", async () => {
   const root = await mkdtemp(join(tmpdir(), "solo "));
   roots.push(root);
   expect(await pilotMcp(["--path", root], true)).toMatchObject({ agents: [], status: "pending" });
+});
+
+it("reutiliza los agentes del perfil general y conserva su selección y herramientas al importar Chrome", async () => {
+  const { root } = await fixture();
+  const stored = { schemaVersion: 1, agents: ["claude-code"], components: ["rule.project-safety"], tools: ["personal"], custom: true };
+  await mkdir(join(root, ".ai"), { recursive: true });
+  await writeFile(join(root, profilePath), JSON.stringify(stored));
+  const args = ["--path", root];
+  const method = await pilotMcp(args, true);
+  expect(method).toMatchObject({
+    agents: ["claude-code"],
+    files: expect.arrayContaining([expect.objectContaining({ destination: "CLAUDE.md" })]),
+  });
+  const chrome = await preview(args);
+  expect(await pilotMcp([...args, "--apply", chrome.fingerprint])).toMatchObject({ status: "applied", agents: ["claude-code"] });
+  expect(JSON.parse(await readFile(join(root, profilePath), "utf8"))).toMatchObject({
+    ...stored,
+    mcp: ["chrome_devtools"],
+    tools: ["personal", "chrome-devtools-mcp"],
+  });
+  expect(await pilotMcp(args)).toMatchObject({ status: "current" });
 });
 
 it("rechaza opciones incompatibles y configuraciones no reconocidas", async () => {
@@ -168,15 +189,15 @@ it("rechaza opciones incompatibles y configuraciones no reconocidas", async () =
   await rm(join(root, "opencode.json"));
   const plan = await preview([...args, "--methodology"]);
   await pilotMcp([...args, "--methodology", "--apply", plan.fingerprint]);
-  await expect(pilotMcp(["--path", root, "--agents", "codex"])).rejects.toThrow(/retiran/);
+  await expect(pilotMcp(["--path", root, "--agents", "codex"])).rejects.toThrow(/remove/);
   const next = await preview(args);
   expect(await pilotMcp([...args, "--apply", next.fingerprint])).toMatchObject({ status: "current" });
   await writeFile(join(root, ".ai/metodologia/verificar.mjs"), "manual");
-  await expect(pilotMcp([...args, "--methodology"])).rejects.toThrow(/personalizado/);
+  await expect(pilotMcp([...args, "--methodology"])).rejects.toThrow(/custom/);
   await writeFile(join(root, profilePath), "{}");
-  await expect(pilotMcp(args)).rejects.toThrow(/incompatible/);
+  await expect(pilotMcp(args)).rejects.toThrow(/incompatible profile/i);
   await writeFile(join(root, "package.json"), "{}");
-  await expect(pilotMcp(args)).rejects.toThrow(/dependencia/);
+  await expect(pilotMcp(args)).rejects.toThrow(/dependency/);
 });
 
 it("rechaza señales incompatibles en la raíz de un monorepo sin modificar el consumidor", async () => {

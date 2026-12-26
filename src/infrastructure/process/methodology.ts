@@ -29,14 +29,14 @@ export async function methodology(
     const content = await readFile(new URL("../../../resources/metodologia/" + file, import.meta.url), "utf8");
     if (original === undefined) propose(path, original, content);
     else if (file.endsWith(".mjs") && original.replaceAll("\r\n", "\n") !== content.replaceAll("\r\n", "\n"))
-      throw Error("Control personalizado, revisar " + path);
+      throw Error("Review custom control: " + path);
   }
   for (const [path, content] of Object.entries({ "feature_list.json": '{ "features": [] }\n', "progress/history.md": "# Historial\n" })) {
     if ((await read(path)) === undefined) propose(path, undefined, content);
   }
   for (const path of ruleDestinations(agents.map(agentDescriptor))) {
     const safe = asSafeProjectPath(path);
-    if (!safe.ok) throw Error("Ruta inválida");
+    if (!safe.ok) throw Error("Invalid path");
     const before = await read(path);
     const prefix = path === KIRO_STEERING_PATH ? "../../" : "";
     const result = adaptAgentsDocument(
@@ -49,7 +49,7 @@ export async function methodology(
           ".ai/metodologia/README.md#procedimiento) antes de elegir la ruta según el riesgo.",
       },
     );
-    if (!result.ok || result.value.conflict !== "none") throw Error("Bloque de instrucciones en conflicto: " + path);
+    if (!result.ok || result.value.conflict !== "none") throw Error("Instruction block conflict: " + path);
     propose(path, before, result.value.text);
   }
 }

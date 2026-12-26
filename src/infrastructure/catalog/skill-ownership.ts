@@ -70,13 +70,14 @@ export class FileSystemSkillOwnershipStore implements SkillOwnershipStore {
   }
 
   public async save(state: ManagedState): Promise<Result<void>> {
+    const encoded = this.encodeTransactional(state);
+    return encoded.ok ? this.fileSystem.write(this.statePathValue, encoded.value) : encoded;
+  }
+
+  public encodeTransactional(state: ManagedState): Result<Uint8Array> {
     const validated = validateManagedState(state);
     if (!validated.ok) return validated;
-    const result = await this.fileSystem.write(
-      this.statePathValue,
-      new TextEncoder().encode(`${JSON.stringify(validated.value, null, 2)}\n`),
-    );
-    return result.ok ? ok(undefined) : result;
+    return ok(new TextEncoder().encode(`${JSON.stringify(validated.value, null, 2)}\n`));
   }
 }
 

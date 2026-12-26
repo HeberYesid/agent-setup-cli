@@ -29,6 +29,8 @@ export const DEFAULT_EXCLUDED_DIRECTORIES: readonly string[] = [
   ".nyc_output",
 ];
 
+export const isTransactionDirectory = (path: string): boolean => /^\.auto-ai-setup\/(history|transactions)$/i.test(path);
+
 export interface ScanClock {
   monotonicMs(): number;
 }
@@ -148,7 +150,7 @@ export class BoundedAsyncScanner {
       const child = relative === "" ? entry.name : `${relative}/${entry.name}`;
       if (entry.isSymbolicLink()) continue;
       if (entry.isDirectory()) {
-        if (excluded.has(entry.name.toLowerCase())) {
+        if (excluded.has(entry.name.toLowerCase()) || isTransactionDirectory(child)) {
           skippedDirectories.push(child);
           continue;
         }

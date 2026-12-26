@@ -4,131 +4,131 @@
   "entries": {
     "mcp.workspace-filesystem": {
       "status": "restricted",
-      "sha256": "abd0401bac366c3ec2960fb46752976fcef723d20a16dbd7250f1276f53639ab"
+      "sha256": "e7755100bc60ba6a4dc8eb7d54d4ecf0a98b16040335a4bae36dd4d5b46b4241"
     },
     "mcp.context7": {
       "status": "restricted",
-      "sha256": "083f5931e0044b163281e3098e1659b51114f8bf0a33e38e20eed4415f5f6cdb"
+      "sha256": "67129e28ddf74adecbc6a635f6df3b1daa65f245e9923ccc02ac24458fb6c607"
     },
     "mcp.github": {
       "status": "restricted",
-      "sha256": "64725207488fcf35ae50844493c7305eb2dc307c7bd81568458be1f548889b62"
+      "sha256": "f723fc0f1a8aea93367690c66fe4dc2044593eaf44c58959d0b79ae0b002dab0"
     },
     "mcp.sentry": {
       "status": "restricted",
-      "sha256": "cc4a54fd521c87c42c8faba48c33f0190198c0a18f401327d0fee222b099d03a"
+      "sha256": "c9486595c94e2e07b57ee2ccf3e28f40f8baaac001fc08418f0ca4d2b108c939"
     },
     "mcp.cloudflare": {
       "status": "restricted",
-      "sha256": "cda35eb1b29ba96f5c3d057f24a5556727e317ba2e7edca42ac0194690ac254d"
+      "sha256": "d502f5281e0b0ae4bda31949d41680af28714417b8e27f32f501fa4bf48f2d2b"
     },
     "mcp.playwright": {
       "status": "restricted",
-      "sha256": "120159a14a808bea7a062dfebe30f59d63ad93e8a83b7283c3c2c860c74c414d"
+      "sha256": "bce509c2ed30dd4a2ed8b0415efa37dedaf684ccbd31aca34efd3b859a3e9f7c"
     },
     "mcp.chrome-devtools": {
       "status": "restricted",
-      "sha256": "6076e08a005cd135f5037e3f4ae2a3e6ea36fa21376c32c1d753296ac995c822"
+      "sha256": "64ae5bd0d6a72ae055aaa172df46c4acedbb1c85c84264086fe062d13d9a2084"
     },
     "mcp.supabase": {
       "status": "restricted",
-      "sha256": "7fc6443074ffe6eaa1e3faba2eee08f6b1d1809d3d1f884e559da6086f44bb5e"
+      "sha256": "dcdee4f1cef018ea28aaa2aebbe11121ce3d9e79ae59a1d18aaf21eb3ae40c7d"
     },
     "mcp.prisma": {
       "status": "restricted",
-      "sha256": "1833cb8c966668ce8a1990307a6f5bb92effb189ab7900248f35329179b439cb"
+      "sha256": "49e603358a33bf97fa6eeb41fe93de4b94c5bf4742d09454ee437a785d99ce75"
     },
     "mcp.mongodb": {
       "status": "restricted",
-      "sha256": "784af5c52dbf96d6f7d179db4499be154187ffd933a3ddb6cc5ebcbbd013b0ca"
+      "sha256": "8b44735f32c252ece450ee241121d8601e023e8fbbed11d240470db3c5725b15"
     },
     "mcp.stripe": {
       "status": "restricted",
-      "sha256": "87f5913aa22c00891fc28a3ec186af130ac827b500c85cadeb268f1e3e535fc2"
+      "sha256": "4b91f504a5c45780a5fc23c18e1d0b123644658ea799880829a180b6587c102e"
     },
     "mcp.aws-documentation": {
       "status": "restricted",
-      "sha256": "2fe0d2c6353ed96fce6ce8f66cd0061fd8f1a8841554b11ce2c278752cfd5f7c"
+      "sha256": "a7e12778b58ffeb0d7c13a2393404245926a8b90d87884b6882a69cf51bfe25c"
     },
     "rule.agents-md-base": {
       "status": "verified",
-      "sha256": "dee529bd6a1f0c34ef621ec9749be77222a82f1f8a06c0a33c1c2e4c251d3a3c"
+      "sha256": "9cf3edc445552cbaf0a6d8989609207e9fbccad695ac827a03f7f2dda7d47dee"
     },
     "rule.package-manager.pnpm": {
       "status": "verified",
-      "sha256": "6ea20bd27770b8e770bbe49b7fdbe248f3ef90565f19f24ae6297f498919d2fe"
+      "sha256": "12a7c0e1a4ac97e4eac044ea380dc3af3a68a417df0e05107b64f14ad7ca8b2b"
     },
     "rule.package-manager.npm": {
       "status": "verified",
-      "sha256": "f67d999b87c7b4aec8c02a7c2d87fab63c805537ea5cacd67016779bea33f14e"
+      "sha256": "803c9ee257a53abd13258414a2b04369f035c3c6d7c57648a8a3bb698eb952a9"
     },
     "rule.package-manager.bun": {
       "status": "verified",
-      "sha256": "fbd2c58a3c902eb3ec73641ae9d0c6eb25966d3e658babb77387d0c4861b0511"
+      "sha256": "731de53e6085caa4066613c100b8efc5f1f40601a588e07c0e379a56514f741a"
     },
     "rule.testing.vitest": {
       "status": "verified",
-      "sha256": "fdfaad46466dc3859c9c1648be3add6731b2f2ace3b7af2079c727edc6526b70"
+      "sha256": "9579c073471aba70bf5bd4eec479abd50c18824c550efe24b1ba47585181a33c"
     },
     "rule.testing.jest": {
       "status": "verified",
-      "sha256": "4cbcc5e5985490b9c57dc89e99089ef0e5b68e8a15c7de796fbbed668a7ace5e"
+      "sha256": "9f89b6370fe2d9c3e2663500ddea50212d75869d59062cc7a1fccfac3d3ffd50"
     },
     "rule.commit-conventions": {
       "status": "verified",
-      "sha256": "10762f1866113c13186dfc93a8748f63f5f153cf905d3f9d3901f6d4ca7e0054"
+      "sha256": "00d5c5e9986cb0f9e81561ed0a1c1669cba118a2add3431fa8b73dad28124f7a"
     },
     "rule.project-safety": {
       "status": "verified",
-      "sha256": "6597c04810e79b43693375e81dffe2951b365e60a475191c9a61438a29126c1e"
+      "sha256": "7fcae79552a2a88918a172ffbc4f65eaab337b66c917d57d3b84e082355a1fb4"
     },
     "rule.framework.next": {
       "status": "verified",
-      "sha256": "82a2d1dda96bd4934e92cd68618cb32d5e4c9be7fbfc6fca08430ae5a2cd7bbf"
+      "sha256": "628abbf80cb29255f7b554b725c5c3cdde98421c1b6401b47d8540857891512b"
     },
     "command.review-project": {
       "status": "verified",
-      "sha256": "00a55229d6eddf3ed22d4ed19dc2634158939ab94c0bdadfa4d6fd7b62e4655c"
+      "sha256": "5ab02738f5239a59f04a4e27c1de6d6a756c1c0aff97b88c1276a4d48b0e2d53"
     },
     "command.explain-architecture": {
       "status": "verified",
-      "sha256": "9d5ef4ce589b5f73dfe4ddfe3a2e59ebc6c5ac65b430b98e7b8b36fce5ccfa35"
+      "sha256": "21b274e4737c409ac8e680c74adff6400dbdba032304f6bf6663e0e2aa48a610"
     },
     "command.review-diff": {
       "status": "verified",
-      "sha256": "910d384962d129ce7ad6d0bcb1b1432546247599534cd2717d6d079709acca2a"
+      "sha256": "a578b4b9949f60f05077eaeccc4d7bba9163802e6f716fdbb9cf51f218b508c3"
     },
     "command.write-tests": {
       "status": "verified",
-      "sha256": "ef145b54e5b0623f122468e629296cd2165d051d50f3a2356c98638eceab6057"
+      "sha256": "62f67ccabee763890b652c30bb63ba5c125a98918fbdb1fd99c4709eb94d0992"
     },
     "command.fix-checks": {
       "status": "verified",
-      "sha256": "d0769fb4e4fe36de7a493f0ecbc28e392a3338a30189baa5889b673bdb6ce290"
+      "sha256": "449a22755c20480bed0b5033b2c62050ff6684118224ca18701885fce0092f0a"
     },
     "command.update-agents-md": {
       "status": "verified",
-      "sha256": "a736967b0fe1d79fb47d7791e0726d6eb6ffe4438e3102b5e7f114ddaa65933a"
+      "sha256": "744c6cc3aba693c157b60b39ca38c43a601ea087665acdb7f9c614c65c435fc2"
     },
     "hook.guard-secret-files": {
       "status": "restricted",
-      "sha256": "f5c28647cda593bd515b6853beb3d82bd01dc2bfb607c27166487cc4b4e6829e"
+      "sha256": "66a3c33587353b71dd2b5d8448e5fb8ebec701742b26b59372441fd7a343418a"
     },
     "hook.guard-lockfile": {
       "status": "restricted",
-      "sha256": "63a233a2e6c1d0c9bf0b54b4e5dcab430e4161a4cf828e387138b72faeac831d"
+      "sha256": "d982a4858f16189b3104d6736813a617b371db264c3285c3b34a65d9b59eedda"
     },
     "hook.format-on-save": {
       "status": "restricted",
-      "sha256": "9d79701d4c1e7664b5c5023f9975fe77e631127ec1ad889b0a275b9e93ac1524"
+      "sha256": "45be2d17b8e504c3a0926d5f55e170778891a2badb2087178630745884c917b9"
     },
     "hook.typecheck-on-save": {
       "status": "restricted",
-      "sha256": "a82a94c1b7e9056130449d836564e32057bad64b121fb20f24a5e02ab8771cf7"
+      "sha256": "bbf8a2495cac2b3243c38f0305c9effa60e4590327f6e78cceed78715627858d"
     },
     "hook.test-on-change": {
       "status": "restricted",
-      "sha256": "65ff3c91bc7acb82156cd5da10b71cfcf318098a6f8166979baaac947a480139"
+      "sha256": "f8831b2c1e181325a1dd4c60d5ef2142ed3421155f89e5752fae5061a6737e24"
     },
     "cli.gh": {
       "status": "verified",

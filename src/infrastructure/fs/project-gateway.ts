@@ -1,4 +1,4 @@
-import { DEFAULT_EXCLUDED_DIRECTORIES } from "./scanner.js";
+import { DEFAULT_EXCLUDED_DIRECTORIES, isTransactionDirectory } from "./scanner.js";
 import { packageManagerLocks } from "../../domain/project/package-managers.js";
 import { randomUUID } from "node:crypto";
 import { extname, join, relative, resolve, sep } from "node:path";
@@ -50,7 +50,7 @@ export class NodeProjectValidationPort implements ProjectValidationPort {
       const absolutePath = join(current, child.name);
       const relativePath = relative(root, absolutePath).split(sep).join("/");
       if (child.isDirectory()) {
-        if (excludedDirectories.has(child.name.toLowerCase())) continue;
+        if (excludedDirectories.has(child.name.toLowerCase()) || isTransactionDirectory(relativePath)) continue;
         output.push({ absolutePath, relativePath, kind: "directory" });
         await this.walk(root, absolutePath, output);
       } else if (child.isSymbolicLink()) {
@@ -66,25 +66,30 @@ export class NodeProjectValidationPort implements ProjectValidationPort {
 }
 
 export interface ProjectGatewayOptions {
+  /** Consume validation metadata once when analysis immediately follows validation. */
+  readonly reuseValidationInventory?: boolean;
   readonly probeContent?: Uint8Array;
   readonly probeName?: () => string;
 }
 
 /** Safe, effect-bounded implementation of ProjectGateway's project boundary. */
 export class NodeProjectGateway implements ProjectGateway {
+  private inventorySnapshot: readonly ProjectEntry[] | undefined;
   private validatedRoot: CanonicalPath | undefined;
   private readonly probeContent: Uint8Array;
   private readonly probeName: () => string;
 
   constructor(
     private readonly filesystem: ProjectValidationPort = new NodeProjectValidationPort(),
-    options: ProjectGatewayOptions = {},
+    private readonly options: ProjectGatewayOptions = {},
   ) {
     this.probeContent = options.probeContent?.slice() ?? DEFAULT_PROBE_CONTENT.slice();
     this.probeName = options.probeName ?? (() => randomUUID());
   }
 
-  async validateDirectory(path: string): Promise<Result<ValidatedProject, DirectoryError>> {
+  async validateDirectory(path: string, options?: { readonly readOnly?: boolean }): Promise<Result<ValidatedProject, DirectoryError>> {
+    this.inventorySnapshot = undefined;
+    this.validatedRoot = undefined;
     let kind: ProjectEntryKind;
     try {
       kind = await this.filesystem.stat(path);
@@ -119,10 +124,13 @@ export class NodeProjectGateway implements ProjectGateway {
       }
     }
 
-    const probeResult = await this.runProbe(canonical);
-    if (!probeResult.ok) return probeResult;
+    if (!options?.readOnly) {
+      const probeResult = await this.runProbe(canonical);
+      if (!probeResult.ok) return probeResult;
+    }
 
     this.validatedRoot = canonical;
+    if (this.options.reuseValidationInventory) this.inventorySnapshot = entries;
     const projectFileCount = entries.filter((entry) => entry.kind === "file" && !isToolOwned(entry.relativePath)).length;
     const recognizedAiConfig = entries
       .filter((entry) => entry.kind === "file" && isRecognizedAiConfig(entry.relativePath))
@@ -139,9 +147,11 @@ export class NodeProjectGateway implements ProjectGateway {
   }
 
   async *inventory(root: CanonicalPath, policy: ScanPolicy): AsyncIterable<FileDescriptor> {
+    const snapshot = root === this.validatedRoot ? this.inventorySnapshot : undefined;
+    this.inventorySnapshot = undefined;
     let entries: readonly ProjectEntry[];
     try {
-      entries = await this.filesystem.enumerate(root);
+      entries = snapshot ?? (await this.filesystem.enumerate(root));
     } catch {
       return;
     }

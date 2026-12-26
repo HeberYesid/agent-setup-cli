@@ -26,7 +26,7 @@ it.each(["npm", "pnpm", "bun"])("revisa con %s sin ejecutar instalaciones", (man
     const path = join(root, ".local/revision/find-docs");
     mkdirSync(path, { recursive: true });
     writeFileSync(join(path, "SKILL.md"), "---\nname: find-docs\n---\nnueva");
-    expect(pilotTools(root, "skills").skills?.[1]).toMatchObject({ active: null, status: "pendiente" });
+    expect(pilotTools(root, "skills").skills?.[1]).toMatchObject({ active: null, status: "pending" });
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -57,7 +57,7 @@ it("valida procedencia, versiones, entradas y conflictos de gestor", () => {
       expect(check).toThrow();
     }
     pkg({ aiTools, devDependencies });
-    expect(check).toThrow(/ausente/);
+    expect(check).toThrow(/Missing/);
     writeFileSync(join(root, "package-lock.json"), "{}");
     expect(check()).toMatchObject({ manager: "npm", command: [] });
     for (const args of [["extra@1.0.0"], ["ctx7@1.2.3", "ctx7@2.0.0"], ["chrome-devtools-mcp@2.0.0"], ["@1.0.0"], ["ctx7@"], ["ctx7"]])
@@ -66,7 +66,7 @@ it("valida procedencia, versiones, entradas y conflictos de gestor", () => {
     const local = join(root, "node_modules/ctx7");
     mkdirSync(local, { recursive: true });
     writeFileSync(join(local, "package.json"), JSON.stringify({ name: "ctx7", version: "0.13.9" }));
-    expect(pilotTools(root, "setup").tools?.[0]?.status).toBe("distinta");
+    expect(pilotTools(root, "setup").tools?.[0]?.status).toBe("mismatch");
     writeFileSync(join(local, "package.json"), JSON.stringify({ name: "ctx7", version: "0.13.8" }));
     expect(check().tools?.[0]?.status).toBe("ok");
     for (const folder of [".agents/skills/find-docs", ".local/revision/find-docs"]) {
@@ -74,13 +74,13 @@ it("valida procedencia, versiones, entradas y conflictos de gestor", () => {
       writeFileSync(join(root, folder, "SKILL.md"), "---\nname: find-docs\n---\ntexto");
     }
     const skills = () => pilotTools(root, "skills").skills?.[1]?.status;
-    expect(skills()).toBe("igual");
+    expect(skills()).toBe("unchanged");
     writeFileSync(join(root, ".local/revision/find-docs/SKILL.md"), "---\nname: otro\n---");
-    expect(skills()).toBe("conflicto");
+    expect(skills()).toBe("conflict");
     writeFileSync(join(root, ".agents/skills/find-docs/SKILL.md"), "invalida");
-    expect(skills()).toBe("conflicto");
+    expect(skills()).toBe("conflict");
     for (const file of ["bun.lock", "pnpm-lock.yaml"]) writeFileSync(join(root, file), "");
-    expect(check).toThrow(/ambiguo/);
+    expect(check).toThrow(/ambiguous/);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -106,7 +106,7 @@ it("devuelve códigos distinguibles para herramientas y metodología", async () 
       await runNodeCli(args);
       expect(process.exitCode).toBe(2);
     }
-    expect(err).toHaveBeenLastCalledWith(expect.stringContaining("Uso: methodology"));
+    expect(err).toHaveBeenLastCalledWith(expect.stringContaining("Usage: methodology"));
     await runNodeCli(["tools", "update", "--path", root, "ctx7@0.14.0"]);
     expect(process.exitCode).toBe(0);
     await runNodeCli(["tools", "check", "--path", root]);

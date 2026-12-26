@@ -19,23 +19,23 @@ export function parseObject(text: string): Record<string, unknown> {
   try {
     value = JSON.parse(text.replace(/^\uFEFF/u, ""));
   } catch {
-    throw new Error("JSON inválido en el proyecto.");
+    throw new Error("Invalid project JSON.");
   }
-  if (!isObject(value)) throw new Error("Se esperaba un objeto JSON.");
+  if (!isObject(value)) throw new Error("Expected a JSON object.");
   return value;
 }
 export function selectedAgents(value: unknown): AgentId[] {
   if (!Array.isArray(value) || value.length === 0 || value.some((v) => typeof v !== "string" || !AGENT_IDS.includes(v as AgentId)))
-    throw new Error("Selecciona destinos válidos con --agents " + AGENT_IDS.join(","));
+    throw new Error("Choose valid targets with --agents " + AGENT_IDS.join(","));
   return AGENT_IDS.filter((id) => value.includes(id));
 }
 export function importChrome(text: string): string {
   const servers = parseObject(text).mcpServers;
-  if (!isObject(servers)) throw new Error("Falta mcpServers en .mcp.json.");
+  if (!isObject(servers)) throw new Error("Missing mcpServers in .mcp.json.");
   const found = aliases.filter((id) => Object.hasOwn(servers, id));
   const id = found[0];
   if (!id || found.length !== 1 || !isDeepStrictEqual(servers[id], { command: "node", args: [launcher] }))
-    throw new Error("Chrome ausente, ambiguo o ajeno al piloto. Se conserva .mcp.json.");
+    throw new Error("Missing, ambiguous or unrelated Chrome entry. Keeping .mcp.json.");
   return id;
 }
 export function readProfile(text: string) {
@@ -48,13 +48,13 @@ export function readProfile(text: string) {
     !isDeepStrictEqual(data.mcp, [id]) ||
     !isDeepStrictEqual(data.tools, ["chrome-devtools-mcp"])
   )
-    throw new Error("Perfil incompatible. Esta fase solo admite Chrome del piloto.");
+    throw new Error("Incompatible profile. Only pilot Chrome is supported.");
   return { data, id, agents: selectedAgents(data.agents) };
 }
 
 type Target = { path: string; render: (source: SourceDocument, server: McpServerDefinition) => string };
 const conflict = (path: string): never => {
-  throw new Error("Configuración manual, incompatible o ambigua en " + path + ". No se aplicaron cambios.");
+  throw new Error("Manual, incompatible or ambiguous configuration in " + path + ". No changes applied.");
 };
 
 function codex(source: SourceDocument, server: McpServerDefinition): string {

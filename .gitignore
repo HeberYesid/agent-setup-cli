@@ -3,6 +3,7 @@ node_modules/
 dist/
 coverage/
 .artifacts/
+.auto-ai-setup/transactions/
 .benchmark/
 .kiro/settings/mcp.json
 .npmrc

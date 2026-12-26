@@ -7,14 +7,14 @@
  * code, so a partially written or unredacted document can never be observed.
  */
 
-import type { ExecutionSummary } from "../domain/observability/models.js";
+import type { ExecutionSummary, PlanPreview } from "../domain/observability/models.js";
 import { SecretRedactor } from "../domain/security/redaction.js";
 import type { Redactor } from "../domain/shared/ports.js";
 import { err, ok, type Result } from "../domain/shared/types.js";
 import { tuiError, type TuiError } from "../domain/tui/errors.js";
 
 /** The public JSON shape: the existing execution-summary contract, key-ordered for stability. */
-export interface JsonSummaryDocument {
+export interface JsonSummaryDocument extends Partial<PlanPreview> {
   readonly status: ExecutionSummary["status"];
   readonly exitCode: ExecutionSummary["exitCode"];
   readonly runId: string;
@@ -51,7 +51,14 @@ const failed = (message: string, cause?: string): Result<never, TuiError> =>
 const isStringArray = (value: unknown): value is readonly string[] =>
   Array.isArray(value) && value.every((entry) => typeof entry === "string");
 
-const VALID_STATUS = new Set<ExecutionSummary["status"]>(["success", "cancelled", "failed-recovered", "incomplete", "invalid-input"]);
+const VALID_STATUS = new Set<ExecutionSummary["status"]>([
+  "success",
+  "preview",
+  "cancelled",
+  "failed-recovered",
+  "incomplete",
+  "invalid-input",
+]);
 
 /** Validate the redacted document against the existing summary schema. */
 const validateDocument = (value: unknown): Result<JsonSummaryDocument, TuiError> => {
@@ -65,6 +72,17 @@ const validateDocument = (value: unknown): Result<JsonSummaryDocument, TuiError>
   for (const key of ["applied", "skipped", "warnings", "errors", "manualReviewPaths"] as const) {
     if (!isStringArray(record[key])) return failed(`El campo ${key} debe ser una lista de textos`);
   }
+  if (record.status === "preview" || record.fingerprint !== undefined) {
+    if (
+      typeof record.fingerprint !== "string" ||
+      !/^[0-9a-f]{64}$/.test(record.fingerprint) ||
+      typeof record.pending !== "boolean" ||
+      !isStringArray(record.agents) ||
+      !isStringArray(record.components) ||
+      !Array.isArray(record.changes)
+    )
+      return failed("El documento no contiene una vista previa válida");
+  }
   return ok(record as unknown as JsonSummaryDocument);
 };
 
@@ -77,6 +95,7 @@ const document = (summary: ExecutionSummary): JsonSummaryDocument => ({
   warnings: [...summary.warnings],
   errors: [...summary.errors],
   manualReviewPaths: [...summary.manualReviewPaths].map(String),
+  ...summary.preview,
   ...(summary.recovery === undefined
     ? {}
     : {

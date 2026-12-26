@@ -3,12 +3,16 @@ import type { SessionInput, UserInteraction } from "../application/session/contr
 import type { ExecutionSummary } from "../domain/observability/models.js";
 import type { ExitCode } from "../domain/shared/types.js";
 import { AGENT_IDS, type AgentId } from "../domain/agent/models.js";
+import { asSha256, type ComponentId, type Sha256 } from "../domain/shared/types.js";
+import { componentIds } from "../application/session/project-selection.js";
 import { InteractiveUserInteraction, type CliTerminal, type InteractionPresentationOptions } from "./terminal.js";
 import {
   JSON_FLAG,
+  APPLY_FLAG,
   NON_INTERACTIVE_FLAG,
   NO_ANIMATION_FLAG,
   missingAutomationInput,
+  planCommand,
   resolveInvocation,
   type ResolvedInvocation,
 } from "./invocation.js";
@@ -57,58 +61,75 @@ export const VERSION_FLAGS = ["--version", "-V"] as const;
 /** Usage text for `--help` and for any invocation the parser rejects. */
 export const usageText = (): string =>
   [
-    "Uso: auto-ai-setup [opciones]",
+    "Usage: auto-ai-setup [options]",
+    "  Up/Down Move   Space Select   Enter Continue   Esc Cancel",
+    "  --path <path>          Project folder (required for automation)",
+    "  --agents <list>        " + AGENT_IDS.join(", "),
+    "  --mode auto|manual     Compatible defaults or custom selection",
+    "  --components <list>    Select compatible component IDs",
+    "  --apply <fingerprint>  Approve the current preview",
+    "  --verbose              Show evidence and details",
+    "  --recover              Restore an interrupted transaction, even with --json",
+    "  --no-animation         Disable animation",
+    "  --non-interactive      Preview by default. Requires --mode auto unless recovering",
+    "  --json                 Non-interactive, one JSON summary",
+    "  -h, --help             Show help",
+    "  -V, --version          Show version",
     "",
-    "Prepara un proyecto local para flujos de trabajo con agentes de IA. Muestra un plan de",
-    "cambios determinista y no modifica nada sin aprobación explícita.",
+    "Commands:",
+    "  profile catalog | profile list | profile show <name>",
+    "  history [--path <path>] [--json]",
+    "  undo --last [--path <path>] [--apply <fingerprint>]",
+    "  profile save <name> [--agents <list>] [--components <list> | --exclude <list>] [--methodology]",
+    "  profile apply <name> [--path <path>] [--methodology] [--apply <fingerprint>]",
+    ...Object.values(subcommandUsage).map((line) => "  " + line),
     "",
-    "Opciones:",
-    "  --path <ruta>          Proyecto objetivo. Si se omite, se solicita interactivamente.",
-    "                         Obligatorio en --non-interactive, --json y --recover sin TTY.",
-    "  --mode auto|manual     Modo de selección. Si se omite, se solicita interactivamente.",
-    "                         manual exige una terminal interactiva: en --non-interactive y",
-    "                         --json solo es válido auto.",
-    "  --agents <lista>       Agentes a configurar: " + AGENT_IDS.join(", ") + ".",
-    "                         Sin selección se usan los agentes detectados en el proyecto.",
-    "  --verbose              Añade evidencias y decisiones de compatibilidad a los eventos.",
-    "  --recover              Restaura archivos de una transacción incompleta, incluso con --json.",
-    "  --no-animation         Presentación estática, sin animaciones.",
-    "  --non-interactive      Requiere --path y, salvo con --recover, --mode auto. No aplica planes.",
-    "  --json                 Como --non-interactive y escribe un único resumen JSON en stdout.",
-    "  -h, --help             Muestra esta ayuda en stdout.",
-    "  -V, --version          Muestra la versión en stdout.",
-    "",
-    "Subcomandos:",
-    "  " + subcommandUsage.mcp,
-    "                         Importa Chrome del piloto. Por defecto solo muestra el plan.",
-    "  " + subcommandUsage.methodology,
-    "                         Para combinar mcp con --methodology, omite --t3.",
-    "  " + subcommandUsage.tools,
-    "  " + subcommandUsage.update,
-    "                         Diagnostica o propone cambios sin instalar ni iniciar sesiones.",
-    "    Con --check o tools check/setup, 1 indica cambios o requisitos pendientes.",
-    "",
-    "Variables de entorno: NO_COLOR o TERM=dumb desactivan el color; AUTO_AI_SETUP_NO_ANIMATION",
-    "con un valor no vacío equivale a --no-animation.",
-    "",
-    "Códigos de la sesión: 0 correcto o cancelado, 1 revertido, 2 entrada inválida, 3 incompleto.",
+    "NO_COLOR or TERM=dumb disables color. AUTO_AI_SETUP_NO_ANIMATION disables animation.",
+    "Exit: 0 done or cancelled, 1 rolled back or pending, 2 invalid input, 3 incomplete.",
   ].join("\n");
 
 export const parseArgsResult = (args: readonly string[]): CliParseResult => {
+  const command = planCommand(args[0]);
   let targetPath: string | undefined;
   let mode: string | undefined;
   let agents: readonly AgentId[] | undefined;
+  let components: readonly ComponentId[] | undefined;
+  let fingerprint: Sha256 | undefined;
+  let check = false;
   let verbose = false;
   let recover = false;
-  for (let index = 0; index < args.length; index += 1) {
+  const invalid = (message: string, argument: string): CliParseResult => ({
+    ok: false,
+    error: { code: "CLI_INVALID_ARGUMENT", message, argument },
+  });
+  const valued = new Set<string>();
+  for (let index = command === undefined ? 0 : 1; index < args.length; index += 1) {
     const argument = args[index];
-    if (argument === "--path" || argument === "--mode" || argument === "--agents") {
+    if (
+      argument === "--path" ||
+      argument === "--mode" ||
+      argument === "--agents" ||
+      argument === "--components" ||
+      argument === APPLY_FLAG
+    ) {
+      if (valued.has(argument)) return invalid(`${argument} can only appear once`, argument);
+      valued.add(argument);
       const next = args[index + 1];
       if (next === undefined || next.startsWith("--"))
-        return { ok: false, error: { code: "CLI_INVALID_ARGUMENT", message: `${argument} requiere un valor`, argument } };
+        return { ok: false, error: { code: "CLI_INVALID_ARGUMENT", message: `${argument} requires a value`, argument } };
       if (argument === "--path") targetPath = next;
       else if (argument === "--mode") mode = next;
-      else {
+      else if (argument === "--components") {
+        try {
+          components = componentIds(next.split(",").map((entry) => entry.trim()));
+        } catch (cause) {
+          return invalid(cause instanceof Error ? cause.message : "Invalid component selection", argument);
+        }
+      } else if (argument === APPLY_FLAG) {
+        const digest = asSha256(next);
+        if (!digest.ok) return invalid("--apply requires a 64-digit hexadecimal SHA-256 fingerprint", argument);
+        fingerprint = digest.value;
+      } else {
         const requested = next
           .split(",")
           .map((entry) => entry.trim().toLowerCase())
@@ -119,17 +140,18 @@ export const parseArgsResult = (args: readonly string[]): CliParseResult => {
             ok: false,
             error: {
               code: "CLI_INVALID_ARGUMENT",
-              message: `--agents solo acepta ${AGENT_IDS.join(", ")}; desconocido: ${unknown.join(", ")}`,
+              message: `--agents accepts only ${AGENT_IDS.join(", ")}; unknown: ${unknown.join(", ")}`,
               argument: next,
             },
           };
         if (requested.length === 0)
-          return { ok: false, error: { code: "CLI_INVALID_ARGUMENT", message: "--agents requiere un valor", argument } };
+          return { ok: false, error: { code: "CLI_INVALID_ARGUMENT", message: "--agents requires a value", argument } };
         agents = AGENT_IDS.filter((agent) => requested.includes(agent));
       }
       index += 1;
     } else if (argument === "--verbose") verbose = true;
     else if (argument === "--recover") recover = true;
+    else if (argument === "--check" && command === "sync" && !check) check = true;
     else if (argument === JSON_FLAG || argument === NON_INTERACTIVE_FLAG || argument === NO_ANIMATION_FLAG) {
       // Routing and presentation switches: recognized here so the existing parser does not reject
       // them, and consumed by resolveInvocation or by the presentation boundary rather than by the
@@ -140,19 +162,30 @@ export const parseArgsResult = (args: readonly string[]): CliParseResult => {
         ok: false,
         error: {
           code: "CLI_INVALID_ARGUMENT",
-          message: `Argumento desconocido: ${argument}`,
+          message: `Unknown argument: ${argument}`,
           ...(argument === undefined ? {} : { argument }),
         },
       };
   }
+  if (recover && (command !== undefined || fingerprint !== undefined || components !== undefined))
+    return invalid("--recover cannot be combined with component selection or planning commands", "--recover");
+  if (fingerprint !== undefined && (check || command === "diff"))
+    return invalid("--apply requires setup or sync without --check", APPLY_FLAG);
+  if (command !== undefined) mode ??= "auto";
   if (mode !== undefined && mode !== "auto" && mode !== "manual")
-    return { ok: false, error: { code: "CLI_INVALID_ARGUMENT", message: "--mode solo acepta auto o manual", argument: mode } };
+    return { ok: false, error: { code: "CLI_INVALID_ARGUMENT", message: "--mode accepts auto or manual", argument: mode } };
   return {
     ok: true,
     value: {
       ...(targetPath === undefined ? {} : { targetPath }),
       ...(mode === undefined ? {} : { mode }),
       ...(agents === undefined ? {} : { agents }),
+      ...(components === undefined ? {} : { components }),
+      ...(command === undefined && fingerprint === undefined
+        ? {}
+        : {
+            planRequest: { check, ...(fingerprint === undefined ? {} : { fingerprint }) },
+          }),
       verbose,
       recover,
     },
@@ -191,7 +224,7 @@ export const runCli = async (args: readonly string[] = [], dependencies: CliDepe
     return 0;
   }
   if (args.some((argument) => (VERSION_FLAGS as readonly string[]).includes(argument))) {
-    answer(dependencies.version ?? "desconocida");
+    answer(dependencies.version ?? "unknown");
     return 0;
   }
 
@@ -214,29 +247,48 @@ export const runCli = async (args: readonly string[] = [], dependencies: CliDepe
   // the existing invalid-input code and leaves the project untouched.
   const missing = invocation.interactiveAllowed ? [] : missingAutomationInput(parsed.value);
   if (missing.length > 0) {
-    diagnose(`auto-ai-setup: una ejecución no interactiva requiere ${missing.join(" y ")}`);
+    diagnose(`auto-ai-setup: non-interactive mode requires ${missing.join(" and ")}`);
     return 2;
   }
+  if (!invocation.interactiveAllowed && !parsed.value.recover && parsed.value.mode !== "auto") {
+    diagnose("auto-ai-setup: non-interactive mode requires --mode auto");
+    return 2;
+  }
+  const input: SessionInput =
+    !invocation.interactiveAllowed && !parsed.value.recover && parsed.value.planRequest === undefined
+      ? { ...parsed.value, planRequest: { check: false } }
+      : parsed.value;
 
   if (dependencies.session === undefined) return 2;
-  // The interactive interaction is only usable on a real terminal. Every other invocation is served
-  // by the automation interaction, which never prompts and never authorizes a mutation on its own,
-  // so `--json` and `--non-interactive` stay usable in a pipe instead of failing closed.
+  // The automation interaction supplies inputs and events. Explicit consent comes from the plan fingerprint.
   const interaction = invocation.interactiveAllowed
-    ? (dependencies.createUi?.({ verbose: parsed.value.verbose }) ?? dependencies.ui)
-    : createAutomationUserInteraction(parsed.value, {
-        verbose: parsed.value.verbose,
+    ? (dependencies.createUi?.({ verbose: input.verbose }) ?? dependencies.ui)
+    : createAutomationUserInteraction(input, {
+        verbose: input.verbose,
         ...(invocation.mode.kind === "json" || dependencies.stdout === undefined
           ? {}
           : { write: (line: string) => dependencies.stdout?.(`${line}\n`) }),
       });
   if (interaction === undefined) return 2;
   try {
-    const summary = await dependencies.session.run(parsed.value, interaction);
+    const summary = await dependencies.session.run(input, interaction);
     if (invocation.mode.kind === "json" && dependencies.stdout !== undefined) {
       const written = writeJsonSummary(summary, dependencies.stdout);
       // A preparation or redaction failure writes zero bytes and returns the controlled error code.
       if (!written.ok) return 3;
+    } else if (!invocation.interactiveAllowed && summary.preview !== undefined && summary.status === "preview") {
+      for (const change of summary.preview.changes) {
+        answer(`${change.action} ${change.destination}${change.conflict === "none" ? "" : ` (${change.conflict})`}`);
+        if (change.difference?.kind === "text") {
+          if (change.difference.removedLineCount > 0) answer(`  - ${change.difference.removedLineCount} lines removed`);
+          for (const line of change.difference.added) answer(`  + ${line}`);
+          if (change.difference.truncated) answer("  Diff truncated");
+        } else if (change.difference?.kind === "fields") {
+          for (const field of change.difference.changes)
+            answer(`  ${field.action} ${field.path} ${JSON.stringify(field.after ?? field.before)}`);
+        }
+      }
+      answer(`Fingerprint: ${summary.preview.fingerprint}`);
     }
     return summary.exitCode;
   } catch (cause) {
