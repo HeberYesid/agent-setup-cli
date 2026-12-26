@@ -1,0 +1,162 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "auto-ai-setup · Arquitectura de la CLI",
+    "locale": "es",
+    "output": "arquitectura.html",
+    "quality_profile": "showcase",
+    "feedback_links": false,
+    "repository": {
+      "url": "https://github.com/HeberYesid/auto-ai-setup-unificado.git",
+      "revision": "1ed70396b7d765924f7d45eb9936f2eb4f5e5e05",
+      "link_mode": "local-only"
+    },
+    "legend": {
+      "entries": {
+        "frontend": { "label": "Entrada de terminal" },
+        "backend": { "label": "Lógica local" },
+        "security": { "label": "Plan y aprobación" },
+        "database": { "label": "Archivos locales" },
+        "external": { "label": "Proceso externo" }
+      }
+    }
+  },
+  "layout": { "mode": "auto" },
+  "components": [
+    {
+      "id": "cli",
+      "type": "frontend",
+      "icon": "terminal",
+      "label": "CLI",
+      "sublabel": "Terminal o JSON",
+      "detail": "bin.ts invoca runNodeCli. Los subcomandos tienen su propio despacho. La sesión principal valida los argumentos y elige la interacción según los flujos TTY y las opciones.",
+      "sources": [{ "path": "src/cli/bin.ts" }, { "path": "src/infrastructure/process/node-cli-runtime.ts" }, { "path": "src/cli/main.ts" }]
+    },
+    {
+      "id": "session",
+      "type": "backend",
+      "label": "Sesión",
+      "sublabel": "Selección y revisión",
+      "detail": "Valida el destino y busca un diario pendiente antes de analizar el stack. Confirma agentes y componentes, obtiene las decisiones del usuario y prepara el resumen final.",
+      "sources": [{ "path": "src/application/session/orchestrator.ts" }]
+    },
+    {
+      "id": "detection",
+      "type": "backend",
+      "icon": "search",
+      "label": "Detección",
+      "sublabel": "Evidencias del proyecto",
+      "detail": "El gateway inventaría la raíz bajo una política acotada. Los detectores producen evidencias que el dominio agrega y presenta con sus conflictos.",
+      "sources": [
+        { "path": "src/infrastructure/fs/project-gateway.ts" },
+        { "path": "src/domain/project/detectors.ts" },
+        { "path": "src/domain/project/stack.ts" }
+      ]
+    },
+    {
+      "id": "adapters",
+      "type": "backend",
+      "label": "Adaptadores",
+      "sublabel": "Cuatro agentes",
+      "detail": "Proyectan MCP, reglas, comandos y hooks según las capacidades y destinos de Kiro, Claude Code, Codex y OpenCode. La proyección reúne propuestas y el contenido que necesitará la transacción.",
+      "sources": [
+        { "path": "src/application/session/component-inspection.ts" },
+        { "path": "src/domain/agent/models.ts" },
+        { "path": "src/infrastructure/agent/agent-targets.ts" }
+      ]
+    },
+    {
+      "id": "plan",
+      "type": "security",
+      "label": "Plan aprobado",
+      "sublabel": "Vista previa y huella",
+      "detail": "El planificador ordena cambios, prepara vistas redactadas y calcula la huella. Tras la revisión, la política comprueba la huella y las decisiones para autorizar los cambios.",
+      "sources": [{ "path": "src/domain/planning/planner.ts" }, { "path": "src/domain/planning/approval-policy.ts" }]
+    },
+    {
+      "id": "transaction",
+      "type": "backend",
+      "icon": "sync",
+      "label": "Motor transaccional",
+      "sublabel": "Aplicación y recuperación",
+      "detail": "Obtiene el bloqueo, registra el diario, prepara operaciones, verifica resultados y actualiza el estado gestionado. Ante un fallo intenta revertir. La recuperación lee el diario y conserva los conflictos para revisión manual.",
+      "sources": [{ "path": "src/infrastructure/transaction/engine.ts" }]
+    },
+    {
+      "id": "files",
+      "type": "database",
+      "icon": "bucket",
+      "label": "Proyecto destino",
+      "sublabel": "Configuración y diario",
+      "detail": "Las escrituras pasan por la capa de archivos y la política de rutas. El estado gestionado vive en .auto-ai-setup/state.json y el diario con sus respaldos en .auto-ai-setup/transactions/.",
+      "sources": [
+        { "path": "src/infrastructure/fs/transaction-filesystem.ts" },
+        { "path": "src/infrastructure/fs/path-policy.ts" },
+        { "path": "src/infrastructure/catalog/skill-ownership.ts" }
+      ]
+    },
+    {
+      "id": "profiles",
+      "type": "backend",
+      "label": "Configuración del piloto",
+      "sublabel": "mcp · methodology",
+      "detail": "Genera la vista previa, valida los insumos y delega la escritura al motor común cuando el usuario devuelve la huella de la propuesta. La metodología aporta recursos, catálogo e instrucciones opcionales.",
+      "sources": [
+        { "path": "src/infrastructure/process/pilot-mcp.ts" },
+        { "path": "src/infrastructure/process/methodology.ts" },
+        { "path": "resources/metodologia/README.md" }
+      ]
+    },
+    {
+      "id": "tools",
+      "type": "backend",
+      "label": "Herramientas del piloto",
+      "sublabel": "tools",
+      "detail": "Comprueba versiones declaradas e instaladas, propone comandos de actualización y compara Skills locales con sus candidatas. Devuelve un resultado JSON.",
+      "sources": [{ "path": "src/infrastructure/process/pilot-tools.ts" }, { "path": "src/infrastructure/process/pilot-migration.ts" }]
+    },
+    {
+      "id": "autoskills",
+      "type": "external",
+      "label": "autoskills",
+      "sublabel": "TUI independiente",
+      "detail": "Tras una confirmación separada, el gateway cede la terminal a npx --yes autoskills. El proceso opera según su propia interfaz y sus efectos quedan fuera del diario local.",
+      "sources": [
+        { "path": "src/infrastructure/catalog/autoskills-gateway.ts" },
+        { "path": "src/infrastructure/process/autoskills-process.ts" }
+      ]
+    }
+  ],
+  "connections": [
+    { "from": "cli", "to": "session", "label": "Iniciar sesión", "variant": "emphasis" },
+    { "from": "session", "to": "detection", "label": "Analizar stack" },
+    { "from": "session", "to": "autoskills", "label": "Con permiso aparte", "variant": "dashed" },
+    { "from": "session", "to": "adapters", "label": "Proyectar cambios", "variant": "emphasis" },
+    { "from": "adapters", "to": "plan", "label": "Preparar propuesta", "variant": "emphasis" },
+    { "from": "plan", "to": "transaction", "label": "Aplicar tras aprobar", "variant": "emphasis" },
+    { "from": "session", "to": "transaction", "label": "Recuperar diario", "variant": "dashed" },
+    { "from": "transaction", "to": "files", "label": "Escribir o restaurar", "variant": "emphasis" },
+    { "from": "cli", "to": "profiles", "label": "mcp / methodology" },
+    { "from": "profiles", "to": "transaction", "label": "Con huella válida" },
+    { "from": "cli", "to": "tools", "label": "tools" }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "Previsualizar y recuperar",
+      "items": [
+        "La sesión automatizada puede previsualizar sin aplicar el plan.",
+        "Cuando hay un diario pendiente, --recover puede restaurar archivos incluso en modo JSON."
+      ]
+    },
+    {
+      "dot": "amber",
+      "title": "Dos permisos",
+      "items": [
+        "La aprobación del plan autoriza cambios locales concretos.",
+        "El permiso para abrir autoskills se pide por separado y puede usar la red."
+      ]
+    }
+  ]
+}

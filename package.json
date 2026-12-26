@@ -59,6 +59,7 @@
     "pack": "pnpm run build && pnpm pack --pack-destination .artifacts",
     "smoke": "pnpm run build && node scripts/smoke.mjs",
     "traceability": "pnpm run build && pnpm run traceability:built",
+    "architecture": "node scripts/archify.mjs",
     "ci": "pnpm run format:check && pnpm run lint && pnpm run typecheck && pnpm run test:methodology && pnpm run test:coverage && pnpm run smoke && pnpm run traceability:built",
     "test:methodology": "node --test resources/metodologia/scripts/catalog.test.mjs resources/metodologia/scripts/review-version.test.mjs",
     "traceability:built": "node dist/infrastructure/traceability/cli.js"

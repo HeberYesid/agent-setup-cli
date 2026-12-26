@@ -1,0 +1,22 @@
+{
+  "include": [
+    "src/**/*.ts",
+    "tests/**/*.ts",
+    "scripts/**/*.mjs",
+    "benchmarks/**/*.mjs",
+    "resources/metodologia/**/*.mjs",
+    "*.config.{js,ts}"
+  ],
+  "boundaries": {
+    "layers": {
+      "domain": ["src/domain/**"],
+      "application": ["src/application/**"],
+      "cli": ["src/cli/**"],
+      "infrastructure": ["src/infrastructure/**"]
+    },
+    "rules": [
+      { "from": "domain", "disallow": ["application", "cli", "infrastructure"] },
+      { "from": "application", "disallow": ["cli", "infrastructure"] }
+    ]
+  }
+}
