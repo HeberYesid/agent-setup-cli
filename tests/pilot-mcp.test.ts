@@ -1,4 +1,4 @@
-import { mkdtemp, mkdir, readFile, writeFile, readdir, rm, rename } from "node:fs/promises";
+import { realpath, mkdtemp, mkdir, readFile, writeFile, readdir, rm, rename } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { it, expect, afterEach } from "vitest";
@@ -11,7 +11,7 @@ afterEach(async () => {
 });
 const chrome = { command: "node", args: [launcher] };
 async function fixture() {
-  const root = await mkdtemp(join(tmpdir(), "mcp piloto "));
+  const root = await realpath(await mkdtemp(join(tmpdir(), "mcp piloto ")));
   roots.push(root);
   await mkdir(join(root, "scripts"));
   await mkdir(join(root, ".codex"));
