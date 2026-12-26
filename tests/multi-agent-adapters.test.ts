@@ -1,3 +1,4 @@
+import { createBuiltinAgentComponents } from "../src/infrastructure/agent/index.js";
 import { describe, expect, it, vi } from "vitest";
 import {
   JsonStructuredConfigCodec,
@@ -645,19 +646,30 @@ describe("projection across several agents", () => {
     });
 
   it("shows the union and preserves the separate stack decision", async () => {
-    const definitions = [savedHook, commandHook, command, stdioServer, rule];
+    const definitions = createBuiltinAgentComponents().filter(({ id }) =>
+      ["hook.format-on-save", "hook.guard-secret-files", "command.review-project", "mcp.chrome-devtools"].includes(id),
+    );
     const projection = projectionFor(new FakeFileSystem(), only("codex", "opencode", "kiro"));
     const agentAvailability = await projection.agentAvailability(definitions);
     const view = createComponentSelectionView(definitions, { stack, cliRecommendations: [], agentAvailability }, true);
-    expect(view.components.find(({ definition }) => definition.id === savedHook.id)?.availableAgents).toEqual(["kiro"]);
-    expect(view.components.find(({ definition }) => definition.id === command.id)?.availableAgents).toEqual(["opencode"]);
-    expect(view.components.find(({ definition }) => definition.id === commandHook.id)?.availableAgents).toEqual(["kiro", "codex"]);
+    expect(view.components.find(({ definition }) => definition.id === "hook.format-on-save")?.availableAgents).toEqual(["kiro"]);
+    expect(view.components.find(({ definition }) => definition.id === "command.review-project")?.availableAgents).toEqual(["opencode"]);
+    expect(view.components.find(({ definition }) => definition.id === "hook.guard-secret-files")?.availableAgents).toEqual([
+      "kiro",
+      "codex",
+    ]);
+    expect(view.components.find(({ definition }) => definition.id === "hook.format-on-save")?.compatibility.compatible).toBe(false);
+    expect(createComponentSelectionView(definitions, { stack, cliRecommendations: [], agentAvailability }).components).toEqual([]);
     const rendered = formatComponentCatalog(view, "manual");
     expect(rendered.lines.join("\n")).toContain("kiro, codex");
     const codex = projectionFor(new FakeFileSystem(), only("codex"));
     const codexAvailability = await codex.agentAvailability(definitions);
-    const codexView = createComponentSelectionView(definitions, { stack, cliRecommendations: [], agentAvailability: codexAvailability });
-    expect(codexView.components.map(({ definition }) => definition.id)).toEqual([stdioServer.id, commandHook.id]);
+    const codexView = createComponentSelectionView(
+      definitions,
+      { stack, cliRecommendations: [], agentAvailability: codexAvailability },
+      true,
+    );
+    expect(codexView.components.map(({ definition }) => definition.id)).toEqual(["mcp.chrome-devtools", "hook.guard-secret-files"]);
   });
 
   it("projects an agent action only to the selected adapter that supports it", async () => {
