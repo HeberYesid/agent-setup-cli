@@ -62,6 +62,8 @@ const pathError = (path: string, cause: unknown): Result<SafeProjectPath, Planni
  * returning it. Missing final destinations are therefore safe to plan.
  */
 export class NodePathPolicy implements PathPolicy {
+  public constructor(private readonly allowLinkedAncestors = true) {}
+
   public async resolveDestination(root: CanonicalPath, requested: ProjectRelativePath): Promise<Result<SafeProjectPath, PlanningError>> {
     const normalized = normalizeRequested(requested);
     if (!normalized.ok) return normalized;
@@ -96,6 +98,8 @@ export class NodePathPolicy implements PathPolicy {
         if (!isContained(canonicalRoot, linked))
           return unsafe(requested, "Destination ancestor escapes the project root through a symlink", "symlink-escape");
         if (current === candidate) return unsafe(requested, "A destination symlink cannot be replaced safely", "symlink-escape");
+        if (!this.allowLinkedAncestors)
+          return unsafe(requested, "A linked ancestor cannot be used for transaction paths", "symlink-escape");
         current = linked;
       }
     }

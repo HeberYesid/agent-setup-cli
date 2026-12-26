@@ -82,6 +82,16 @@ describe("NodeProjectGateway", () => {
     expect(filesystem.files.size).toBe(0);
   });
 
+  it("validates a project for planning without creating a write probe", async () => {
+    const filesystem = new ValidationFake();
+    filesystem.failOnWrite = true;
+    const gateway = new NodeProjectGateway(filesystem);
+
+    expect(await gateway.validateDirectory(root, { readOnly: true })).toMatchObject({ ok: true, value: { root: canonicalRoot } });
+    expect(filesystem.writes).toEqual([]);
+    expect(filesystem.removals).toEqual([]);
+  });
+
   it("counts project files while excluding tool-owned state and reports recognized AI config", async () => {
     const filesystem = new ValidationFake();
     filesystem.enumerateEntries = [

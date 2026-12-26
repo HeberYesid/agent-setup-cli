@@ -13,21 +13,21 @@ export function pilotTools(path: string, action: string, updates: readonly strin
     const full = join(root, file);
     if (!existsSync(full)) return undefined;
     const rel = relative(root, realpathSync(full));
-    if (isAbsolute(rel) || rel.startsWith("..")) throw Error("Recurso externo al proyecto: " + file);
+    if (isAbsolute(rel) || rel.startsWith("..")) throw Error("Resource outside project: " + file);
     return readFileSync(full, "utf8");
   };
   const pkg = parseObject(read("package.json") ?? "{}");
   const names: unknown = pkg.aiTools;
   const deps = pkg.devDependencies;
   if (!Array.isArray(names) || !names.length || new Set(names).size !== names.length || !deps || typeof deps !== "object")
-    throw Error("Revisa aiTools y devDependencies.");
+    throw Error("Check aiTools and devDependencies.");
   const manager = resolveManager(pkg.packageManager, new Set([...packageManagerLocks].filter((lock) => existsSync(join(root, lock)))));
   const tools = names.map((name: unknown) => {
-    if (typeof name !== "string" || !allowed.includes(name)) throw Error("Herramienta no admitida.");
+    if (typeof name !== "string" || !allowed.includes(name)) throw Error("Unsupported tool.");
     const version = (deps as Record<string, unknown>)[name];
-    if (typeof version !== "string" || !exact.test(version)) throw Error("Fija una versión exacta de " + name);
+    if (typeof version !== "string" || !exact.test(version)) throw Error("Pin an exact version of " + name);
     const local = parseObject(read("node_modules/" + name + "/package.json") ?? "{}");
-    return { name, version, status: local.name === name && local.version === version ? "ok" : local.version ? "distinta" : "ausente" };
+    return { name, version, status: local.name === name && local.version === version ? "ok" : local.version ? "mismatch" : "missing" };
   });
   if (action === "update") {
     const proposed = new Map<string, string>();
@@ -35,14 +35,14 @@ export function pilotTools(path: string, action: string, updates: readonly strin
       const parts = arg.split("@"),
         [name, version] = parts;
       if (parts.length !== 2 || !name || !version || !exact.test(version) || !names.includes(name) || proposed.has(name))
-        throw Error("Usa nombre@versión exacta de aiTools.");
-      if (name === "chrome-devtools-mcp" && version !== "1.17.0") throw Error("Revisa primero la compatibilidad del lanzador Chrome.");
+        throw Error("Use an exact name@version from aiTools.");
+      if (name === "chrome-devtools-mcp" && version !== "1.17.0") throw Error("Check Chrome launcher compatibility first.");
       proposed.set(name, version);
     }
     const major = tools
       .filter((t) => proposed.has(t.name) && proposed.get(t.name)?.split(".")[0] !== t.version.split(".")[0])
       .map((t) => t.name);
-    return { manager: manager.id, tools, major, command: updates.length ? [...manager.addExact, ...updates] : [], status: "revisión" };
+    return { manager: manager.id, tools, major, command: updates.length ? [...manager.addExact, ...updates] : [], status: "review" };
   }
   if (action === "skills") {
     const skills = ["agent-browser", "find-docs"].map((name) => {
@@ -61,29 +61,29 @@ export function pilotTools(path: string, action: string, updates: readonly strin
       return {
         name,
         source,
-        origin: browser ? "agent-browser" : "upstash/context7 (verificar procedencia)",
+        origin: browser ? "agent-browser" : "upstash/context7 (verify origin)",
         revision: browser ? parseObject(read("node_modules/agent-browser/package.json") ?? "{}").version : sha(candidate),
         active: sha(current),
         candidate: sha(candidate),
         status:
           (current !== undefined && !valid(current)) || (candidate !== undefined && !valid(candidate))
-            ? "conflicto"
+            ? "conflict"
             : !candidate
-              ? "sin candidata"
+              ? "no-candidate"
               : sha(current) === sha(candidate)
-                ? "igual"
-                : "pendiente",
+                ? "unchanged"
+                : "pending",
       };
     });
     return { skills };
   }
-  if (action !== "check" && action !== "setup") throw Error("Acción de herramientas desconocida.");
+  if (action !== "check" && action !== "setup") throw Error("Unknown tools action.");
   const gh = spawnSync("gh", ["--version"], { cwd: root, windowsHide: true, timeout: 5000, stdio: "ignore" });
   return {
     manager: manager.id,
     tools,
-    gh: gh.status === 0 ? "ok" : gh.error && "code" in gh.error && gh.error.code === "ENOENT" ? "ausente" : "fallo",
-    auth: "sin comprobar",
+    gh: gh.status === 0 ? "ok" : gh.error && "code" in gh.error && gh.error.code === "ENOENT" ? "missing" : "failed",
+    auth: "unchecked",
     restore: manager.restore,
     status: tools.every((t) => t.status === "ok") && gh.status === 0 ? "ok" : "pending",
   };

@@ -311,7 +311,7 @@ describe("complete CLI journeys", () => {
     ui.confirmExternal = async (command, purpose) => {
       phases.push("disclosure");
       expect(command).toEqual(["npx", "--yes", "autoskills"]);
-      expect(purpose).toContain("no aparecen en el plan");
+      expect(purpose).toContain("outside the plan");
       expect(purpose).toContain("rollback");
       return true;
     };
@@ -385,7 +385,7 @@ describe("complete CLI journeys", () => {
 
     expect(summary.status).toBe("success");
     expect(launched).toBe(false);
-    expect(summary.warnings).toContain("Ejecución de autoskills cancelada");
+    expect(summary.warnings).toContain("Skipped autoskills");
   });
 });
 

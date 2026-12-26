@@ -1,8 +1,22 @@
 import { createHash } from "node:crypto";
-import { describe, expect, it } from "vitest";
-import type { ApprovedPlan, FileChange, TransactionOperation } from "../src/domain/index.js";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { mkdtemp, realpath, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { ApprovedPlan, CanonicalPath, FileChange, RecoveryJournal, RunId, TransactionOperation } from "../src/domain/index.js";
 import { asCanonicalPath, asComponentId, asSafeProjectPath, calculatePlanHash, err, ok } from "../src/domain/index.js";
-import { ContentFileOperation, createExecutionSummary, PersistentTransactionEngine } from "../src/infrastructure/transaction/index.js";
+import { runHistory } from "../src/cli/history.js";
+import { FileSystemSkillOwnershipStore } from "../src/infrastructure/catalog/skill-ownership.js";
+import { NodeTransactionalFileSystem } from "../src/infrastructure/fs/transaction-filesystem.js";
+import {
+  ContentFileOperation,
+  createExecutionSummary,
+  FileSystemRecoveryJournalReader,
+  PersistentTransactionEngine,
+} from "../src/infrastructure/transaction/index.js";
+import { TransactionHistory } from "../src/infrastructure/transaction/history.js";
 import { FakeFileSystem } from "./support/fakes.js";
 
 const root = asCanonicalPath("/virtual/project");
@@ -16,11 +30,16 @@ const component = asComponentId("demo");
 if (!component.ok) throw new Error(component.error.message);
 const sha = (content: string) => createHash("sha256").update(content).digest("hex") as FileChange["afterDigest"];
 
-const planFor = (content: string, action: FileChange["action"], beforeDigest?: FileChange["beforeDigest"]): ApprovedPlan => {
+const planFor = (
+  content: string,
+  action: FileChange["action"],
+  beforeDigest?: FileChange["beforeDigest"],
+  target?: { readonly root: CanonicalPath; readonly runId: string; readonly destination?: FileChange["destination"] },
+): ApprovedPlan => {
   const change: FileChange = {
     id: "file:demo",
     componentId: component.value,
-    destination: safe(".kiro/prompts/demo.md"),
+    destination: target?.destination ?? safe(".kiro/prompts/demo.md"),
     action,
     reason: "test change",
     conflict: "none",
@@ -30,8 +49,8 @@ const planFor = (content: string, action: FileChange["action"], beforeDigest?: F
   };
   const unsigned = {
     schemaVersion: 1 as const,
-    runId: "run-0001" as never,
-    root: root.value,
+    runId: (target?.runId ?? "run-0001") as RunId,
+    root: target?.root ?? root.value,
     mode: "manual" as const,
     confirmedStackDigest: "0".repeat(64) as never,
     createdAt: "2025-01-01T00:00:00.000Z",
@@ -242,12 +261,260 @@ describe("PersistentTransactionEngine", () => {
       manualReviewPaths: [],
     };
     fileSystem.seed(".kiro/prompts/demo.md", "posterior");
+    fileSystem.seed(".auto-ai-setup/transactions/run-recovery/journal.json", JSON.stringify(journal));
     expect(await engine.recover(journal)).toMatchObject({ status: "incomplete", manualReviewPaths: [".kiro/prompts/demo.md"] });
     expect(new TextDecoder().decode(await fileSystem.read(safe(".kiro/prompts/demo.md")))).toBe("posterior");
     fileSystem.seed(".kiro/prompts/demo.md", "new");
     const result = await engine.recover(journal);
     expect(result.status).toBe("restored");
     expect(result.restored).toContain("file:demo");
+  });
+});
+
+const temporaryDirectories: string[] = [];
+afterEach(async () => {
+  await Promise.all(temporaryDirectories.splice(0).map((directory) => rm(directory, { recursive: true, force: true })));
+});
+
+const diskProject = async () => {
+  const directory = await mkdtemp(join(tmpdir(), "auto-ai-setup-history-"));
+  temporaryDirectories.push(directory);
+  const canonical = asCanonicalPath(await realpath(directory));
+  if (!canonical.ok) throw new Error(canonical.error.message);
+  return { root: canonical.value, fs: new NodeTransactionalFileSystem(canonical.value) };
+};
+
+const encode = (content: string) => new TextEncoder().encode(content);
+const decode = (content: Uint8Array) => new TextDecoder().decode(content);
+const contentsFor = (content: string) => new Map([["file:demo", encode(content)]]);
+const signal = () => new AbortController().signal;
+const targetPath = safe(".kiro/prompts/demo.md");
+const lockPath = safe(".auto-ai-setup/transactions/active");
+const journalFile = (runId: string) => safe(`.auto-ai-setup/transactions/${runId}/journal.json`);
+const now = () => "2026-01-01T00:00:00.000Z";
+
+describe("root-level transaction locking", () => {
+  it("blocks simultaneous apply and recovery on the same root, even with the same run ID", async () => {
+    const project = await diskProject();
+    const other = await diskProject();
+    const plan = planFor("new", "create", undefined, { ...project, runId: "same-run" });
+    const entered = Promise.withResolvers<void>();
+    const resume = Promise.withResolvers<void>();
+    class SlowCommit extends ContentFileOperation {
+      override async commit(prepared: Parameters<ContentFileOperation["commit"]>[0]) {
+        entered.resolve();
+        await resume.promise;
+        return super.commit(prepared);
+      }
+    }
+    const operation = new SlowCommit(project.fs, plan.fileChanges[0]!, encode("new"));
+    const first = new PersistentTransactionEngine({ fileSystem: project.fs, operations: new Map([["file:demo", operation]]) });
+    const contenders = new NodeTransactionalFileSystem(project.root);
+    const second = new PersistentTransactionEngine({ fileSystem: contenders, fileContents: contentsFor("new") });
+    const running = first.apply(plan, signal());
+    try {
+      await Promise.race([
+        entered.promise,
+        running.then((result) => {
+          throw new Error(JSON.stringify(result));
+        }),
+      ]);
+      const lock = decode(await project.fs.read(lockPath));
+      const pending = await new FileSystemRecoveryJournalReader(contenders).find(project.root);
+      expect(pending.kind).toBe("recoverable");
+      if (pending.kind !== "recoverable") throw new Error("Missing live journal");
+      const results = await Promise.all([
+        second.apply(plan, signal()),
+        second.recover(pending.journal),
+        new PersistentTransactionEngine({ fileSystem: other.fs, fileContents: contentsFor("other") }).apply(
+          planFor("other", "create", undefined, { ...other, runId: "same-run" }),
+          signal(),
+        ),
+      ]);
+      expect(results.map((result) => result.status)).toEqual(["incomplete", "incomplete", "committed"]);
+      expect(decode(await project.fs.read(lockPath))).toBe(lock);
+    } finally {
+      resume.resolve();
+      expect(await running).toMatchObject({ status: "committed" });
+    }
+    expect(await project.fs.exists(lockPath)).toBe(false);
+  });
+
+  it("elects one recovery owner after the previous process exits", async () => {
+    const project = await diskProject();
+    const child = spawn(process.execPath, ["-e", ""], { windowsHide: true });
+    const pid = child.pid;
+    await once(child, "exit");
+    if (pid === undefined) throw new Error("Missing child PID");
+    const runId = "dead-run" as RunId;
+    const journal: RecoveryJournal = {
+      schemaVersion: 1,
+      runId,
+      root: project.root,
+      planHash: sha("crash")!,
+      phase: "committing",
+      trackAttempts: true,
+      manualReviewPaths: [],
+      entries: [
+        { operationId: "file:demo", destination: targetPath, prior: { existed: false }, desiredDigest: sha("new")!, status: "applying" },
+      ],
+    };
+    await project.fs.write(targetPath, encode("new"));
+    await project.fs.write(journalFile(runId), encode(JSON.stringify(journal)));
+    await project.fs.createExclusive(
+      lockPath,
+      encode(
+        JSON.stringify({
+          root: project.root,
+          runId,
+          pid,
+          nonce: "87654321-abcd-4999-9222-123456789abc",
+        }),
+      ),
+    );
+    const recover = () => new PersistentTransactionEngine({ fileSystem: new NodeTransactionalFileSystem(project.root) }).recover(journal);
+    const outcomes = await Promise.all([recover(), recover()]);
+    expect(outcomes.map((result) => result.status).sort()).toEqual(["incomplete", "restored"]);
+    expect(await project.fs.exists(targetPath)).toBe(false);
+    expect(await project.fs.exists(lockPath)).toBe(false);
+  });
+
+  it("fails closed on legacy or malformed owners and discovers journals without listing the project", async () => {
+    const project = await diskProject();
+    class NoProjectWalk extends NodeTransactionalFileSystem {
+      override list(): AsyncIterable<never> {
+        throw new Error("Unexpected project walk");
+      }
+    }
+    const fs = new NoProjectWalk(project.root);
+    const plan = planFor("hello", "create", undefined, { ...project, runId: "run" });
+    const engine = new PersistentTransactionEngine({ fileSystem: fs, fileContents: contentsFor("hello") });
+    expect(await new FileSystemRecoveryJournalReader(fs).find(project.root)).toEqual({ kind: "none" });
+    await project.fs.createExclusive(lockPath, encode('{"runId":"run-longer"}'));
+    expect(await engine.apply(plan, signal())).toMatchObject({ status: "incomplete" });
+    expect(decode(await project.fs.read(lockPath))).toBe('{"runId":"run-longer"}');
+    await project.fs.remove(lockPath);
+    expect(await engine.apply(plan, signal())).toMatchObject({ status: "committed" });
+    expect(await new FileSystemRecoveryJournalReader(fs).find(project.root)).toEqual({ kind: "none" });
+    await project.fs.write(journalFile("corrupt"), encode('{"phase":"committed","entries":[]}'));
+    expect(await new FileSystemRecoveryJournalReader(fs).find(project.root)).toMatchObject({
+      kind: "corrupt",
+      path: journalFile("corrupt"),
+    });
+  });
+});
+
+describe("transaction history and undo", () => {
+  it("retains successful changes, restores ownership, and resumes an interrupted approved undo", async () => {
+    const project = await diskProject();
+    const apply = (runId: string, content: string, old?: string) =>
+      new PersistentTransactionEngine({
+        fileSystem: project.fs,
+        stateStore: new FileSystemSkillOwnershipStore(project.fs),
+        fileContents: contentsFor(content),
+        historyRetention: 2,
+        now,
+      }).apply(
+        planFor(content, old === undefined ? "create" : "modify", old === undefined ? undefined : sha(old), { ...project, runId }),
+        signal(),
+      );
+    expect(await apply("run-z", "first")).toMatchObject({ status: "committed" });
+    const statePath = safe(".auto-ai-setup/state.json");
+    const initialState = await project.fs.read(statePath);
+    expect(await apply("run-y", "second", "first")).toMatchObject({ status: "committed" });
+    expect(await apply("run-x", "third", "second")).toMatchObject({ status: "committed" });
+    expect(await apply("run-w", "third")).toMatchObject({ status: "committed", applied: [] });
+    const history = new TransactionHistory(project.fs, project.root, now);
+    expect((await history.list()).map(({ runId }) => runId)).toEqual(["run-x", "run-y"]);
+    expect(await project.fs.exists(journalFile("run-z"))).toBe(false);
+    expect(await project.fs.exists(journalFile("run-w"))).toBe(false);
+
+    const preview = await history.undoLast();
+    expect(preview).toMatchObject({ status: "preview", runId: "run-x", fingerprint: expect.stringMatching(/^[a-f0-9]{64}$/) });
+    expect(decode(await project.fs.read(targetPath))).toBe("third");
+    expect(await history.undoLast("0".repeat(64))).toMatchObject({ status: "stale" });
+    await project.fs.write(targetPath, encode("later edit"));
+    expect(await history.undoLast(String(preview.fingerprint))).toMatchObject({ status: "blocked", manualReviewPaths: [targetPath] });
+    expect(decode(await project.fs.read(targetPath))).toBe("later edit");
+    await project.fs.write(targetPath, encode("third"));
+    expect(await history.undoLast(String(preview.fingerprint))).toMatchObject({ status: "undone", runId: "run-x" });
+    expect(decode(await project.fs.read(targetPath))).toBe("second");
+
+    const pending = { ...(JSON.parse(decode(await project.fs.read(journalFile("run-y")))) as RecoveryJournal), phase: "undoing" as const };
+    await project.fs.write(journalFile("run-y"), encode(JSON.stringify(pending)));
+    const engine = new PersistentTransactionEngine({ fileSystem: project.fs, now });
+    expect(await engine.recover(pending)).toMatchObject({ status: "restored" });
+    expect(decode(await project.fs.read(targetPath))).toBe("first");
+    expect(await project.fs.read(statePath)).toEqual(initialState);
+    expect((await history.list()).map(({ status }) => status)).toEqual(["undone", "undone"]);
+    expect(await history.undoLast()).toMatchObject({ status: "empty" });
+  });
+
+  it("emits a single redacted JSON value and removes a created file only with its preview fingerprint", async () => {
+    const project = await diskProject();
+    const destination = safe("token=hidden-value");
+    const plan = planFor("password=body-secret", "create", undefined, { ...project, runId: "run-cli", destination });
+    const engine = new PersistentTransactionEngine({ fileSystem: project.fs, fileContents: contentsFor("password=body-secret") });
+    expect(await engine.apply(plan, signal())).toMatchObject({ status: "committed" });
+    const cli = async (...args: string[]) => {
+      const output = vi.spyOn(process.stdout, "write").mockImplementation(() => true);
+      try {
+        const exitCode = await runHistory([...args, "--path", project.root]);
+        expect(output).toHaveBeenCalledTimes(1);
+        const json = String(output.mock.calls[0]?.[0]);
+        expect(json).not.toMatch(/hidden-value|body-secret/);
+        return { exitCode, report: JSON.parse(json) as Record<string, unknown> };
+      } finally {
+        output.mockRestore();
+      }
+    };
+    expect(await cli("history")).toMatchObject({
+      exitCode: 0,
+      report: { status: "history", transactions: [{ operations: [{ destination: "[REDACTED]" }] }] },
+    });
+    expect(await cli("undo")).toMatchObject({ exitCode: 2 });
+    const { report } = await cli("undo", "--last", "--json");
+    expect(report.status).toBe("preview");
+    expect(await project.fs.exists(destination)).toBe(true);
+    expect(await cli("undo", "--last", "--apply", String(report.fingerprint))).toMatchObject({ exitCode: 0, report: { status: "undone" } });
+    expect(await project.fs.exists(destination)).toBe(false);
+  });
+
+  it("discards successful journals when history retention is zero", async () => {
+    const project = await diskProject();
+    const plan = planFor("content", "create", undefined, { ...project, runId: "unused-history" });
+    const engine = new PersistentTransactionEngine({ fileSystem: project.fs, fileContents: contentsFor("content"), historyRetention: 0 });
+    expect(await engine.apply(plan, signal())).toMatchObject({ status: "committed" });
+    expect(await new TransactionHistory(project.fs, project.root).list()).toEqual([]);
+    expect(await project.fs.exists(journalFile("unused-history"))).toBe(false);
+  });
+
+  it("hides expired history before deleting artifacts and retries interrupted pruning", async () => {
+    let failCleanup = true;
+    class InterruptPruning extends FakeFileSystem {
+      override async remove(path: Parameters<FakeFileSystem["remove"]>[0]) {
+        if (failCleanup && path === journalFile("expired"))
+          return err({ code: "WRITE_FAILED", message: "cleanup interrupted", recoverability: "retry" });
+        return super.remove(path);
+      }
+    }
+    const fs = new InterruptPruning();
+    const apply = (runId: string, content: string, previous?: string) =>
+      new PersistentTransactionEngine({ fileSystem: fs, fileContents: contentsFor(content), historyRetention: 1, now }).apply(
+        planFor(content, previous === undefined ? "create" : "modify", previous === undefined ? undefined : sha(previous), {
+          root: root.value,
+          runId,
+        }),
+        signal(),
+      );
+    expect(await apply("expired", "old")).toMatchObject({ status: "committed" });
+    expect(await apply("current", "new", "old")).toMatchObject({ status: "committed", warnings: ["cleanup interrupted"] });
+    const history = new TransactionHistory(fs, root.value);
+    expect((await history.list()).map(({ runId }) => runId)).toEqual(["current"]);
+    expect(await fs.exists(journalFile("expired"))).toBe(true);
+    failCleanup = false;
+    expect(await apply("noop", "new")).toMatchObject({ status: "committed", applied: [], warnings: [] });
+    expect(await fs.exists(journalFile("expired"))).toBe(false);
   });
 });
 

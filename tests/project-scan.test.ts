@@ -1,8 +1,8 @@
-import { NodeProjectGateway } from "../src/infrastructure/fs/project-gateway.js";
+import { NodeProjectGateway, NodeProjectValidationPort } from "../src/infrastructure/fs/project-gateway.js";
 import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   DefaultStackDetectorRegistry,
   aggregateDetections,
@@ -58,7 +58,14 @@ describe("bounded project scanning", () => {
     const root = await mkdtemp(join(tmpdir(), "auto-ai-setup-generated-"));
     roots.push(root);
     await writeFile(join(root, "package.json"), "{}");
-    for (const directory of [".artifacts", ".benchmark", ".pnpm-store", "node_modules"]) {
+    for (const directory of [
+      ".artifacts",
+      ".benchmark",
+      ".pnpm-store",
+      "node_modules",
+      ".auto-ai-setup/history",
+      ".auto-ai-setup/transactions",
+    ]) {
       const copy = join(root, directory, "copy", ".codex");
       await mkdir(copy, { recursive: true });
       await writeFile(join(copy, "config.toml"), "invalid");
@@ -73,6 +80,27 @@ describe("bounded project scanning", () => {
     expect(paths).toEqual(["package.json"]);
     const scan = await new BoundedAsyncScanner().scan(validated.value.root, policy);
     expect(scan.descriptors.map((file) => file.path)).toEqual(paths);
+  });
+
+  it("reuses validation metadata once and refreshes subsequent inventories", async () => {
+    const root = await mkdtemp(join(tmpdir(), "auto-ai-inventory-"));
+    roots.push(root);
+    await writeFile(join(root, "package.json"), "{}");
+    const port = new NodeProjectValidationPort();
+    const enumerate = vi.spyOn(port, "enumerate");
+    const gateway = new NodeProjectGateway(port, { reuseValidationInventory: true });
+    const validated = await gateway.validateDirectory(root);
+    if (!validated.ok) throw Error(validated.error.message);
+    const paths = async () => {
+      const found = [];
+      for await (const file of gateway.inventory(validated.value.root, defaultScanPolicy())) found.push(file.path);
+      return found;
+    };
+    expect(await paths()).toEqual(["package.json"]);
+    expect(enumerate).toHaveBeenCalledTimes(1);
+    await writeFile(join(root, "index.js"), "");
+    expect(await paths()).toContain("index.js");
+    expect(enumerate).toHaveBeenCalledTimes(2);
   });
 
   it("stops at file and byte limits with monotonic elapsed time", async () => {

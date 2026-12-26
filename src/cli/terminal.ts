@@ -221,10 +221,10 @@ export class InteractiveUserInteraction implements UserInteraction {
     const safeCommand = String(this.redactor.redact(command.join(" ")));
     const safePurpose = String(this.redactor.redact(purpose));
     this.terminal.write("");
-    this.terminal.write(this.style.bold("Proceso externo independiente"));
-    this.terminal.write(`  ${this.style.dim("comando:")} ${this.style.cyan(safeCommand)}`);
+    this.terminal.write(this.style.bold("Independent external process"));
+    this.terminal.write(`  ${this.style.dim("command:")} ${this.style.cyan(safeCommand)}`);
     for (const line of safePurpose.split("\n")) this.terminal.write(`  - ${line}`);
-    return this.ask("¿Abrir ahora la TUI oficial de autoskills?", false);
+    return this.ask("Open autoskills now?", false);
   }
 
   pauseForExternalProcess(): void {
@@ -301,13 +301,13 @@ export class InteractiveUserInteraction implements UserInteraction {
    * Enter can never authorize a change by accident.
    */
   private async ask(prompt: string, defaultValue = false): Promise<boolean> {
-    const hint = defaultValue ? "[S/n]" : "[s/N]";
+    const hint = defaultValue ? "[Y/n]" : "[y/N]";
     while (true) {
       const answer = await this.terminal.question(`${prompt} ${hint} `);
       if (answerIsYes(answer)) return true;
       if (answerIsNo(answer)) return false;
       if (answer.trim() === "") return defaultValue;
-      this.terminal.write(this.style.dim("  Responde s (sí) o n (no)."));
+      this.terminal.write(this.style.dim("  Enter y or n."));
     }
   }
 

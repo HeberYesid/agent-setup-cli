@@ -129,7 +129,7 @@ export async function migrateLegacy(
     if (before === undefined || before.replaceAll("\r\n", "\n") === after) continue;
     if (createHash("sha256").update(before.replaceAll("\r\n", "\n").trim()).digest("hex") !== known) {
       if (path === "AGENTS.md") continue;
-      throw new Error("Archivo personalizado, revisar antes de migrar: " + path);
+      throw new Error("Review custom file before migration: " + path);
     }
     propose(path, before, after);
   }

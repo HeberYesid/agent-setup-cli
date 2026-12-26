@@ -1,5 +1,3 @@
-import { validatePlan, validateJournal } from "./validation.js";
-import { createHash } from "node:crypto";
 import type {
   ApprovedPlan,
   CommitReceipt,
@@ -19,81 +17,134 @@ import type {
   TransactionResult,
   TxContext,
 } from "../../domain/index.js";
-import { asSafeProjectPath, err, mergeManagedState, ok } from "../../domain/index.js";
-import type { FileSystemPort } from "../../domain/shared/ports.js";
-import type { AppError, CanonicalPath, RunId } from "../../domain/shared/types.js";
+import { err, mergeManagedState, ok } from "../../domain/index.js";
 import type { ExternalOperation } from "../../domain/planning/models.js";
+import type { AtomicFileSystemPort } from "./filesystem.js";
+import { digest, failure, readIfPresent, textError, writeDurable } from "./filesystem.js";
+import { completedJournals, historyRetention, isTerminal, TransactionJournalStore } from "./journal-store.js";
+import { withTransactionLock } from "./lock.js";
+import { backupPath, MANAGED_STATE_DESTINATION, MANAGED_STATE_OPERATION } from "./paths.js";
+import { attemptedEntries, currentDigest, finishReversal, priorDigest, recoverTransaction } from "./recovery.js";
+import { validatePlan } from "./validation.js";
 
-const TRANSACTION_ROOT = ".auto-ai-setup/transactions";
-const ACTIVE_LOCK = `${TRANSACTION_ROOT}/active`;
-const encoder = new TextEncoder();
-const decoder = new TextDecoder();
+export type { AtomicFileSystemPort } from "./filesystem.js";
 
-export interface AtomicFileSystemPort extends FileSystemPort {
-  /** Validates lexical and real project containment without performing a mutation. */
-  validateContained?(path: SafeProjectPath): Promise<Result<void>>;
-  writeAtomic?(path: SafeProjectPath, content: Uint8Array): Promise<Result<void>>;
-  createExclusive?(path: SafeProjectPath, content: Uint8Array): Promise<Result<void>>;
-  fsync?(path: SafeProjectPath): Promise<Result<void>>;
-  /** Removes an empty directory. Implementations must not remove a directory recursively. */
-  removeDirectory?(path: SafeProjectPath): Promise<Result<void>>;
+interface TransactionStateStore extends SkillOwnershipStore {
+  encodeTransactional?(state: ManagedState): Result<Uint8Array>;
 }
 
 export interface TransactionEngineOptions {
   readonly fileSystem: AtomicFileSystemPort;
-  readonly stateStore?: SkillOwnershipStore;
+  readonly stateStore?: TransactionStateStore;
   readonly operations?: ReadonlyMap<string, TransactionOperation>;
   readonly fileContents?: ReadonlyMap<string, Uint8Array>;
   readonly componentDefinitions?: readonly ComponentDefinition[];
   readonly now?: () => string;
+  readonly historyRetention?: number;
 }
 
-const terminal = (phase: RecoveryJournal["phase"]): boolean => phase === "committed" || phase === "rolled-back";
-const digest = (bytes: Uint8Array): Sha256 => createHash("sha256").update(bytes).digest("hex") as Sha256;
-const textError = (error: unknown): string => (error instanceof Error ? error.message : String(error));
-const failure = (message: string, code: "UNEXPECTED_ERROR" | "VERIFY_FAILED" | "WRITE_FAILED" = "UNEXPECTED_ERROR"): AppError => ({
-  code,
-  message,
-  recoverability: "rollback",
-});
-const journalPath = (runId: RunId): SafeProjectPath => `${TRANSACTION_ROOT}/${runId}/journal.json` as SafeProjectPath;
-const backupPath = (runId: RunId, index: number): SafeProjectPath =>
-  `${TRANSACTION_ROOT}/${runId}/backups/${String(index).padStart(6, "0")}.bak` as SafeProjectPath;
+interface PreparedItem {
+  readonly operation: TransactionOperation;
+  readonly prepared: PreparedOperation;
+  readonly journalIndex?: number;
+}
 
-// A successful commit has a receipt for every applied operation. Do not
-// inspect destinations again after releasing the project lock.
-const skippedOperations = (plan: ApprovedPlan, applied: readonly string[]): string[] => {
-  const remaining = new Set([...plan.fileChanges, ...plan.externalOperations].map((operation) => operation.id));
-  for (const id of applied) remaining.delete(id);
-  return [...remaining].sort();
-};
+const incomplete = (error: string): TransactionResult => ({
+  status: "incomplete",
+  exitCode: 3,
+  applied: [],
+  skipped: [],
+  warnings: [],
+  errors: [error],
+  manualReviewPaths: [],
+});
+
+const cancelled = (): TransactionResult => ({
+  status: "rolled-back",
+  exitCode: 0,
+  applied: [],
+  skipped: [],
+  warnings: ["Execution cancelled before prepare"],
+  errors: [],
+  manualReviewPaths: [],
+});
 
 export class PersistentTransactionEngine implements TransactionEngine {
-  private static readonly heldLocks = new Set<string>();
   private readonly fileSystem: AtomicFileSystemPort;
+  private readonly store: TransactionJournalStore;
   private readonly now: () => string;
   private readonly operations: ReadonlyMap<string, TransactionOperation>;
   private readonly contents: ReadonlyMap<string, Uint8Array>;
 
   public constructor(private readonly options: TransactionEngineOptions) {
     this.fileSystem = options.fileSystem;
+    this.store = new TransactionJournalStore(options.fileSystem);
     this.now = options.now ?? (() => new Date().toISOString());
     this.operations = options.operations ?? new Map();
     this.contents = options.fileContents ?? new Map();
   }
 
   public async apply(plan: ApprovedPlan, signal: AbortSignal): Promise<TransactionResult> {
-    const invalid = validatePlan(plan);
-    if (invalid !== undefined) return this.incomplete(invalid);
-    const containment = await this.validatePlanContainment(plan);
-    if (containment !== undefined) return this.incomplete(containment);
-    if (signal.aborted) return this.cancelled();
-    const gate = await this.recoveryGate(plan.root);
-    if (gate !== undefined) return this.incomplete(gate);
-    const lock = await this.acquireLock(plan.root, plan.runId);
-    if (!lock.ok) return this.incomplete(lock.error.message);
+    try {
+      const invalid = validatePlan(plan);
+      if (invalid !== undefined) return incomplete(invalid);
+      if (signal.aborted) return cancelled();
+      const retention = historyRetention(this.options.historyRetention);
+      return await withTransactionLock(this.fileSystem, plan.root, plan.runId, async () => {
+        const existing: RecoveryJournal[] = [];
+        for await (const journal of this.store.list(plan.root)) {
+          if (!isTerminal(journal) || journal.manualReviewPaths.length > 0)
+            return incomplete("Hay un diario pendiente de recuperación: " + journal.runId);
+          if (journal.runId.toLowerCase() === plan.runId.toLowerCase()) {
+            if (journal.phase !== "rolled-back") return incomplete("El ID de ejecución ya tiene un diario");
+            await this.store.discard(journal);
+            continue;
+          }
+          existing.push(journal);
+        }
+        if (signal.aborted) return cancelled();
+        await this.validatePlanContainment(plan);
+        return this.execute(plan, signal, existing, retention);
+      });
+    } catch (cause) {
+      return incomplete(textError(cause));
+    }
+  }
 
-    const entries: JournalEntry[] = this.approvedEntries(plan);
+  public recover(journal: RecoveryJournal): Promise<RecoveryResult> {
+    return recoverTransaction(this.fileSystem, this.store, journal, this.now);
+  }
+
+  private async execute(
+    plan: ApprovedPlan,
+    signal: AbortSignal,
+    existing: readonly RecoveryJournal[],
+    retention: number,
+  ): Promise<TransactionResult> {
+    const approved = new Set(plan.approvedFileChangeIds);
+    const changes = plan.fileChanges
+      .filter((change) => approved.has(change.id) && change.action !== "preserve" && change.action !== "skip")
+      .sort((a, b) => a.destination.localeCompare(b.destination) || a.id.localeCompare(b.id));
+    const entries: JournalEntry[] = changes.map((change) => {
+      const content = this.contents.get(change.id);
+      return {
+        operationId: change.id,
+        destination: change.destination,
+        prior: { existed: false },
+        desiredDigest: change.afterDigest ?? (content === undefined ? ("" as Sha256) : digest(content)),
+        status: "pending",
+      };
+    });
+    const stateIndex = entries.length;
+    if (this.options.stateStore?.encodeTransactional !== undefined) {
+      entries.push({
+        operationId: MANAGED_STATE_OPERATION,
+        destination: MANAGED_STATE_DESTINATION,
+        prior: { existed: false },
+        desiredDigest: "" as Sha256,
+        status: "pending",
+      });
+    }
     let journal: RecoveryJournal = {
       schemaVersion: 1,
       runId: plan.runId,
@@ -101,504 +152,256 @@ export class PersistentTransactionEngine implements TransactionEngine {
       planHash: plan.planHash,
       phase: "preparing",
       entries,
+      trackAttempts: true,
       manualReviewPaths: [],
     };
-    try {
-      await this.saveJournal(journal);
-    } catch (cause) {
-      await this.releaseLock(plan.runId);
-      return this.incomplete(`Unable to persist transaction journal: ${textError(cause)}`);
-    }
+    await this.store.save(journal);
     const receipts: CommitReceipt[] = [];
     try {
-      const prepared = await this.prepare(plan, entries, signal);
-      if (!prepared.ok) return await this.failAndRollback(journal, receipts, prepared.error.message);
-      journal = { ...journal, phase: "prepared" };
-      await this.saveJournal(journal);
-      if (signal.aborted) return await this.failAndRollback(journal, receipts, "Execution cancelled during prepare", true);
+      const prepared = await this.prepare(plan, changes, entries, signal);
+      const ownership = await this.prepareOwnership(plan, changes, entries, stateIndex);
+      if (ownership !== undefined) prepared.push(ownership);
+      if (signal.aborted) throw new Error("Execution cancelled during prepare");
       journal = { ...journal, phase: "committing" };
-      await this.saveJournal(journal);
-      for (const item of prepared.value) {
-        if (signal.aborted) return await this.failAndRollback(journal, receipts, "Execution cancelled during commit", true);
+      await this.store.save(journal);
+      for (const item of prepared) {
+        if (signal.aborted) throw new Error("Execution cancelled during commit");
+        if (item.journalIndex === undefined) {
+          const { operationId, destination } = item.prepared;
+          journal = { ...journal, externalEffects: [...(journal.externalEffects ?? []), { operationId, destination }] };
+        } else {
+          const entry = entries[item.journalIndex]!;
+          if ((await currentDigest(this.fileSystem, entry.destination)) !== priorDigest(entry))
+            throw new Error("Cambio posterior en " + entry.destination);
+          entries[item.journalIndex] = { ...entry, status: "applying" };
+        }
+        await this.store.save(journal);
         const receipt = await item.operation.commit(item.prepared);
-        if (!receipt.ok) return await this.failAndRollback(journal, receipts, receipt.error.message);
+        if (!receipt.ok) throw new Error(receipt.error.message);
+        if (receipt.value.operationId !== item.prepared.operationId || receipt.value.destination !== item.prepared.destination)
+          throw new Error("El resultado de la operación no coincide con el plan");
         receipts.push(receipt.value);
-        journal = this.markEntry(journal, item.prepared.operationId, "committed");
-        await this.saveJournal(journal);
-        const verified = await this.verifyCommitted(item.prepared);
-        if (!verified.ok) return await this.failAndRollback(journal, receipts, verified.error.message);
+        if (
+          item.prepared.desiredDigest !== undefined &&
+          (await currentDigest(this.fileSystem, item.prepared.destination)) !== item.prepared.desiredDigest
+        )
+          throw new Error("Committed digest mismatch at " + item.prepared.destination);
+        if (item.journalIndex !== undefined) {
+          const entry = entries[item.journalIndex]!;
+          entries[item.journalIndex] = { ...entry, status: "committed" };
+        }
       }
-      const state = await this.persistManagedState(plan);
-      if (!state.ok) return await this.failAndRollback(journal, receipts, state.error.message);
-      journal = { ...journal, phase: "committed" };
-      await this.saveJournal(journal);
-      await this.completeJournal(journal);
-      const applied = receipts.map((receipt) => receipt.operationId);
-      return {
-        status: "committed",
-        exitCode: 0,
-        applied,
-        skipped: skippedOperations(plan, applied),
-        warnings: [],
-        errors: [],
-        manualReviewPaths: [],
+      const history = completedJournals(existing);
+      const changed = receipts.length > 0;
+      const committed: RecoveryJournal = {
+        ...journal,
+        phase: "committed",
+        ...(changed && retention > 0 ? { completion: { order: (history[0]?.completion.order ?? 0) + 1, completedAt: this.now() } } : {}),
       };
+      await this.store.save(committed);
+      const warnings = await this.store.prune([committed, ...existing], retention);
+      const applied = receipts.map((receipt) => receipt.operationId).filter((id) => id !== MANAGED_STATE_OPERATION);
+      const appliedSet = new Set(applied);
+      const skipped = [...plan.fileChanges, ...plan.externalOperations]
+        .map((operation) => operation.id)
+        .filter((id) => !appliedSet.has(id))
+        .sort();
+      return { status: "committed", exitCode: 0, applied, skipped, warnings, errors: [], manualReviewPaths: [] };
     } catch (cause) {
-      return this.failAndRollback(journal, receipts, textError(cause));
+      return this.rollback(journal, receipts, textError(cause), signal.aborted);
     }
-  }
-
-  public async recover(journal: RecoveryJournal): Promise<RecoveryResult> {
-    const invalid = validateJournal(journal);
-    if (invalid !== undefined)
-      return { status: "incomplete", exitCode: 3, restored: [], manualReviewPaths: journal.manualReviewPaths, errors: [invalid] };
-    if (terminal(journal.phase))
-      return {
-        status: "restored",
-        exitCode: 1,
-        restored: [],
-        manualReviewPaths: journal.manualReviewPaths,
-        errors: [`Journal is already terminal: ${journal.phase}`],
-      };
-    const lock = await this.acquireLock(journal.root, journal.runId);
-    if (!lock.ok) return { status: "incomplete", exitCode: 3, restored: [], manualReviewPaths: [], errors: [lock.error.message] };
-    let current: RecoveryJournal = { ...journal, phase: "rolling-back" };
-    try {
-      await this.saveJournal(current);
-    } catch (cause) {
-      return { status: "incomplete", exitCode: 3, restored: [], manualReviewPaths: current.manualReviewPaths, errors: [textError(cause)] };
-    }
-    const result = await this.restoreEntries(current);
-    if (result.manualReviewPaths.length > 0) {
-      current = { ...current, manualReviewPaths: result.manualReviewPaths };
-      await this.saveJournal(current);
-      return {
-        status: "incomplete",
-        exitCode: 3,
-        restored: result.restored,
-        manualReviewPaths: result.manualReviewPaths,
-        errors: result.errors,
-      };
-    }
-    current = { ...current, phase: "rolled-back", manualReviewPaths: [] };
-    await this.saveJournal(current);
-    await this.completeJournal(current);
-    return { status: "restored", exitCode: 1, restored: result.restored, manualReviewPaths: [], errors: result.errors };
-  }
-  private approvedEntries(plan: ApprovedPlan): JournalEntry[] {
-    const changes = plan.fileChanges
-      .filter((change) => plan.approvedFileChangeIds.includes(change.id) && change.action !== "preserve" && change.action !== "skip")
-      .sort((left, right) => left.destination.localeCompare(right.destination) || left.id.localeCompare(right.id));
-    return changes.map(
-      (change) =>
-        ({
-          operationId: change.id,
-          destination: change.destination,
-          prior: { existed: false },
-          desiredDigest:
-            change.afterDigest ?? (this.contents.has(change.id) ? digest(this.contents.get(change.id) as Uint8Array) : ("" as Sha256)),
-          status: "pending",
-        }) satisfies JournalEntry,
-    );
   }
 
   private async prepare(
     plan: ApprovedPlan,
+    changes: readonly FileChange[],
     entries: JournalEntry[],
     signal: AbortSignal,
-  ): Promise<Result<readonly { operation: TransactionOperation; prepared: PreparedOperation }[]>> {
-    const prepared: { operation: TransactionOperation; prepared: PreparedOperation }[] = [];
-    const changes = new Map(plan.fileChanges.map((change) => [change.id, change]));
-    for (const [index, entry] of entries.entries()) {
-      if (signal.aborted) return err(failure("Execution cancelled during prepare"));
-      const change = changes.get(entry.operationId);
-      if (change === undefined) return err(failure(`Approved operation is not present in the plan`));
-      const current = await this.snapshot(plan, change, entry, index);
-      if (!current.ok) return current;
-      // Keep the in-memory journal current even if a later prepare step throws.
-      entries[index] = current.value;
-      if (current.value.prior.existed && change.afterDigest !== undefined && current.value.prior.digest === change.afterDigest) continue;
-      const operation = this.operations.get(entry.operationId) ?? this.defaultFileOperation(change);
-      if (operation === undefined) return err(failure(`No approved operation implementation exists for ${entry.operationId}`));
-      const context: TxContext = { plan, signal };
-      const result = await operation.prepare(context);
-      if (!result.ok) return result;
-      const verify = await operation.verify(result.value);
-      if (!verify.ok) return verify;
-      if (change.afterDigest !== undefined && result.value.desiredDigest !== undefined && change.afterDigest !== result.value.desiredDigest)
-        return err(failure(`Prepared digest does not match the approved digest for ${entry.operationId}`));
-      prepared.push({ operation, prepared: result.value });
+  ): Promise<PreparedItem[]> {
+    const prepared: PreparedItem[] = [];
+    for (const [index, change] of changes.entries()) {
+      if (signal.aborted) throw new Error("Execution cancelled during prepare");
+      const bytes = await readIfPresent(this.fileSystem, change.destination);
+      const prior = bytes === undefined ? undefined : digest(bytes);
+      const entry = entries[index]!;
+      if (entry.desiredDigest === prior) continue;
+      if (
+        (bytes === undefined && (change.action === "modify" || change.beforeDigest !== undefined)) ||
+        (bytes !== undefined && (change.action === "create" || (change.beforeDigest !== undefined && prior !== change.beforeDigest)))
+      )
+        throw new Error("File precondition failed for " + change.destination);
+      const content = this.contents.get(change.id);
+      const operation =
+        this.operations.get(change.id) ??
+        (content === undefined ? undefined : new ContentFileOperation(this.fileSystem, change, content.slice()));
+      const item = await this.prepareOperation(operation, change.id, change.destination, { plan, signal });
+      const expected = item.prepared.desiredDigest ?? (entry.desiredDigest === "" ? undefined : entry.desiredDigest);
+      if (expected === undefined || (entry.desiredDigest !== "" && entry.desiredDigest !== expected))
+        throw new Error("Prepared digest does not match the approved digest for " + change.id);
+      entries[index] = await this.snapshot(plan, { ...entry, desiredDigest: expected }, index, bytes);
+      prepared.push({ ...item, prepared: { ...item.prepared, desiredDigest: expected }, journalIndex: index });
     }
+    const externalIds = new Set(plan.approvedExternalOperationIds);
     const external = plan.externalOperations
-      .filter((operation) => plan.approvedExternalOperationIds.includes(operation.id))
-      .sort((left, right) => left.destination.localeCompare(right.destination) || left.id.localeCompare(right.id));
-    for (const operationDefinition of external) {
-      if (signal.aborted) return err(failure("Execution cancelled during prepare"));
-      if (await this.externalEquivalent(operationDefinition)) continue;
-      const operation = this.operations.get(operationDefinition.id);
-      if (operation === undefined)
-        return err(failure(`No approved external operation implementation exists for ${operationDefinition.id}`));
-      const result = await operation.prepare({ plan, signal });
-      if (!result.ok) return result;
-      const verified = await operation.verify(result.value);
-      if (!verified.ok) return verified;
-      prepared.push({ operation, prepared: result.value });
+      .filter((operation) => externalIds.has(operation.id))
+      .sort((a, b) => a.destination.localeCompare(b.destination) || a.id.localeCompare(b.id));
+    for (const operation of external) {
+      if (signal.aborted) throw new Error("Execution cancelled during prepare");
+      if (await this.externalEquivalent(operation)) continue;
+      prepared.push(await this.prepareOperation(this.operations.get(operation.id), operation.id, operation.destination, { plan, signal }));
     }
-    return ok(prepared);
+    return prepared;
+  }
+
+  private async prepareOperation(
+    operation: TransactionOperation | undefined,
+    id: string,
+    destination: SafeProjectPath,
+    context: TxContext,
+  ): Promise<PreparedItem> {
+    if (operation === undefined) throw new Error("No approved operation implementation exists for " + id);
+    const prepared = await operation.prepare(context);
+    if (!prepared.ok) throw new Error(prepared.error.message);
+    if (prepared.value.operationId !== id || prepared.value.destination !== destination)
+      throw new Error("Prepared operation does not match the approved operation " + id);
+    const verified = await operation.verify(prepared.value);
+    if (!verified.ok) throw new Error(verified.error.message);
+    return { operation, prepared: prepared.value };
+  }
+
+  private async snapshot(plan: ApprovedPlan, entry: JournalEntry, index: number, bytes: Uint8Array | undefined): Promise<JournalEntry> {
+    if (bytes === undefined) return entry;
+    await this.store.backup(plan.runId, index, bytes);
+    return {
+      ...entry,
+      status: "backed-up",
+      prior: { existed: true, digest: digest(bytes), backupPath: backupPath(plan.runId, index) },
+    };
   }
 
   private async externalEquivalent(operation: ExternalOperation): Promise<boolean> {
     if (operation.expectedFiles.length === 0) return false;
     for (const expected of operation.expectedFiles) {
-      const path = asSafeProjectPath(expected.path);
-      if (!path.ok || !(await this.fileSystem.exists(path.value))) return false;
-      const actual = digest(await this.fileSystem.read(path.value));
-      if (actual !== expected.sha256) return false;
+      if ((await currentDigest(this.fileSystem, expected.path as SafeProjectPath)) !== expected.sha256) return false;
     }
     return true;
   }
 
-  private defaultFileOperation(change: FileChange): TransactionOperation | undefined {
-    const content = this.contents.get(change.id);
-    if (content === undefined) return undefined;
-    const bytes = content.slice();
-    return new ContentFileOperation(this.fileSystem, change, bytes);
-  }
-
-  private async snapshot(plan: ApprovedPlan, change: FileChange, entry: JournalEntry, index: number): Promise<Result<JournalEntry>> {
-    const exists = await this.fileSystem.exists(change.destination);
-    if (!exists) {
-      if (change.action === "modify" || change.beforeDigest !== undefined)
-        return err(failure(`Modify precondition failed for ${change.destination}`, "VERIFY_FAILED"));
-      return ok(entry);
+  private async prepareOwnership(
+    plan: ApprovedPlan,
+    changes: readonly FileChange[],
+    entries: JournalEntry[],
+    index: number,
+  ): Promise<PreparedItem | undefined> {
+    const stateStore = this.options.stateStore;
+    if (stateStore === undefined || changes.length === 0) return undefined;
+    const prior =
+      stateStore.encodeTransactional === undefined ? undefined : await readIfPresent(this.fileSystem, MANAGED_STATE_DESTINATION);
+    const loaded = await stateStore.load();
+    if (!loaded.ok) throw new Error(loaded.error.message);
+    const state = this.managedState(plan, changes, loaded.value);
+    if (JSON.stringify(state.components) === JSON.stringify(loaded.value?.components)) return undefined;
+    if (stateStore.encodeTransactional === undefined) {
+      const prepared = { operationId: MANAGED_STATE_OPERATION, destination: MANAGED_STATE_DESTINATION };
+      const operation: TransactionOperation = {
+        prepare: async () => ok(prepared),
+        verify: async () => ok(undefined),
+        commit: async () => {
+          const saved = await stateStore.save(state);
+          return saved.ok ? ok({ ...prepared, created: loaded.value === undefined }) : saved;
+        },
+        rollback: async () => err(failure("El almacén de estado requiere revisión manual", "VERIFY_FAILED")),
+      };
+      return { operation, prepared };
     }
-    const bytes = await this.fileSystem.read(change.destination);
-    const before = digest(bytes);
-    const path = backupPath(plan.runId, index);
-    const savedEntry: JournalEntry = { ...entry, prior: { existed: true, digest: before, backupPath: path } };
-    if (before === change.afterDigest) return ok(savedEntry);
-    if (change.action === "create") return err(failure(`Create precondition failed for ${change.destination}`, "VERIFY_FAILED"));
-    if (change.beforeDigest !== undefined && before !== change.beforeDigest)
-      return err(failure(`Concurrent change detected at ${change.destination}`, "VERIFY_FAILED"));
-    const backup = await this.writeDurable(path, bytes);
-    if (!backup.ok) return err(backup.error);
-    return ok({ ...savedEntry, status: "backed-up" });
+    const encoded = stateStore.encodeTransactional(state);
+    if (!encoded.ok) throw new Error(encoded.error.message);
+    const desiredDigest = digest(encoded.value);
+    const prepared = { operationId: MANAGED_STATE_OPERATION, destination: MANAGED_STATE_DESTINATION, desiredDigest };
+    entries[index] = await this.snapshot(plan, { ...entries[index]!, desiredDigest }, index, prior);
+    const operation: TransactionOperation = {
+      prepare: async () => ok(prepared),
+      verify: async () => ok(undefined),
+      commit: async () => {
+        const saved = await writeDurable(this.fileSystem, prepared.destination, encoded.value);
+        return saved.ok ? ok({ ...prepared, created: prior === undefined }) : saved;
+      },
+      rollback: async () => ok(undefined),
+    };
+    return { operation, prepared, journalIndex: index };
   }
 
-  private async verifyCommitted(prepared: PreparedOperation): Promise<Result<void>> {
-    if (prepared.desiredDigest === undefined) return ok(undefined);
-    const exists = await this.fileSystem.exists(prepared.destination);
-    if (!exists) return err(failure(`Committed destination is missing: ${prepared.destination}`, "VERIFY_FAILED"));
-    const actual = digest(await this.fileSystem.read(prepared.destination));
-    return actual === prepared.desiredDigest
-      ? ok(undefined)
-      : err(failure(`Committed digest mismatch at ${prepared.destination}`, "VERIFY_FAILED"));
-  }
-
-  private async persistManagedState(plan: ApprovedPlan): Promise<Result<ManagedState | undefined>> {
-    if (this.options.stateStore === undefined) return ok(undefined);
-    const loaded = await this.options.stateStore.load();
-    if (!loaded.ok) return loaded;
-    // Component ids are unique, so the definition is looked up by id. Keying by `type:id` forced the
-    // caller to already know the type and made every unknown component fall back to one arbitrary
-    // type, which then got written into the ownership record.
+  private managedState(plan: ApprovedPlan, changes: readonly FileChange[], previous: ManagedState | undefined): ManagedState {
     const definitions = new Map((this.options.componentDefinitions ?? []).map((component) => [String(component.id), component]));
     const records = new Map<
       string,
       { component: Pick<ComponentDefinition, "id" | "type" | "source">; destinations: SafeProjectPath[]; contentDigest: Sha256 }
     >();
-    for (const change of plan.fileChanges.filter(
-      (item) => plan.approvedFileChangeIds.includes(item.id) && item.action !== "preserve" && item.action !== "skip",
-    )) {
+    for (const change of changes) {
       const content = this.contents.get(change.id);
-      // One operation can serve several components when they share a destination; each of them owns
-      // the result, so each one is recorded.
-      for (const componentId of change.componentIds ?? [change.componentId]) {
-        const previous =
-          loaded.value === undefined
-            ? undefined
-            : Object.entries(loaded.value.components).find(([key]) => key.endsWith(`:${componentId}`))?.[1];
-        const definition = definitions.get(String(componentId));
-        const type = definition?.type ?? previous?.type ?? "agent-command";
+      for (const id of change.componentIds ?? [change.componentId]) {
+        const definition = definitions.get(String(id));
+        const known = Object.entries(previous?.components ?? {}).find(([key]) => key.endsWith(":" + id))?.[1];
+        const type = definition?.type ?? known?.type ?? "agent-command";
         const source = definition?.source ?? { kind: "builtin" as const, origin: change.origin ?? "plan" };
-        const key = `${type}:${componentId}`;
+        const key = type + ":" + id;
         const existing = records.get(key);
         records.set(key, {
-          component: { id: componentId, type, source },
+          component: { id, type, source },
           destinations: [...(existing?.destinations ?? []), change.destination],
-          // The applied bytes are the authority for the digest; the plan rarely carries one.
           contentDigest:
             change.afterDigest ?? (content === undefined ? (existing?.contentDigest ?? ("0".repeat(64) as Sha256)) : digest(content)),
         });
       }
     }
-    const state = mergeManagedState(loaded.value, [...records.values()], plan.runId);
-    const saved = await this.options.stateStore.save(state);
-    return saved.ok ? ok(state) : saved;
-  }
-
-  private markEntry(journal: RecoveryJournal, operationId: string, status: JournalEntry["status"]): RecoveryJournal {
-    return { ...journal, entries: journal.entries.map((entry) => (entry.operationId === operationId ? { ...entry, status } : entry)) };
-  }
-
-  private async failAndRollback(
-    journal: RecoveryJournal,
-    receipts: readonly CommitReceipt[],
-    message: string,
-    cancelled = false,
-  ): Promise<TransactionResult> {
-    const result = await this.rollback(journal, receipts);
-    const errors = [message, ...result.errors];
-    if (result.manualReviewPaths.length > 0)
-      return {
-        status: "incomplete",
-        exitCode: 3,
-        applied: receipts.map((receipt) => receipt.operationId),
-        skipped: [],
-        warnings: cancelled ? ["Execution cancelled"] : [],
-        errors,
-        manualReviewPaths: result.manualReviewPaths,
-        journal: result.journal,
-      };
-    await this.completeJournal(result.journal);
-    return {
-      status: "rolled-back",
-      exitCode: cancelled ? 0 : 1,
-      applied: [],
-      skipped: [],
-      warnings: cancelled ? ["Execution cancelled"] : [],
-      errors,
-      manualReviewPaths: [],
-      journal: result.journal,
-    };
+    return mergeManagedState(previous, [...records.values()], plan.runId);
   }
 
   private async rollback(
     journal: RecoveryJournal,
     receipts: readonly CommitReceipt[],
-  ): Promise<{ journal: RecoveryJournal; errors: string[]; manualReviewPaths: SafeProjectPath[] }> {
-    let current: RecoveryJournal = { ...journal, phase: "rolling-back" };
-    const errors: string[] = [];
-    const paths: SafeProjectPath[] = [];
-    try {
-      await this.saveJournal(current);
-    } catch (cause) {
-      errors.push(textError(cause));
-    }
+    reason: string,
+    wasCancelled: boolean,
+  ): Promise<TransactionResult> {
+    const errors = [reason];
+    const externalEffects = [...(journal.externalEffects ?? [])];
     for (const receipt of [...receipts].reverse()) {
+      const position = externalEffects.findIndex((effect) => effect.operationId === receipt.operationId);
       const operation = this.operations.get(receipt.operationId);
-      if (operation !== undefined) {
-        try {
-          const undone = await operation.rollback(receipt);
-          if (!undone.ok) {
-            errors.push(undone.error.message);
-            paths.push(receipt.destination);
-          }
-        } catch (cause) {
-          errors.push(textError(cause));
-          paths.push(receipt.destination);
-        }
-      }
-    }
-    const restored = await this.restoreEntries(current);
-    errors.push(...restored.errors);
-    paths.push(...restored.manualReviewPaths);
-    const restoredIds = new Set(restored.restored);
-    const manualReviewPaths = [...new Set(paths)];
-    current = {
-      ...current,
-      entries: current.entries.map((entry) => (restoredIds.has(entry.operationId) ? { ...entry, status: "restored" as const } : entry)),
-      manualReviewPaths,
-    };
-    if (paths.length === 0) current = { ...current, phase: "rolled-back" };
-    try {
-      await this.saveJournal(current);
-    } catch (cause) {
-      errors.push(textError(cause));
-    }
-    return { journal: current, errors, manualReviewPaths };
-  }
-
-  private async restoreEntries(
-    journal: RecoveryJournal,
-  ): Promise<{ restored: string[]; errors: string[]; manualReviewPaths: SafeProjectPath[] }> {
-    const restored: string[] = [];
-    const errors: string[] = [];
-    const manualReviewPaths: SafeProjectPath[] = [];
-    for (const entry of [...journal.entries].reverse()) {
+      if (position === -1 || operation === undefined) continue;
       try {
-        const present = await this.fileSystem.exists(entry.destination);
-        const actual = present ? digest(await this.fileSystem.read(entry.destination)) : undefined;
-        if (entry.prior.existed ? actual === entry.prior.digest : !present) {
-          restored.push(entry.operationId);
-          continue;
-        }
-        if (actual !== entry.desiredDigest) throw new Error("Cambio posterior, revisar " + entry.destination);
-        if (entry.prior.existed) {
-          const backupExists = await this.fileSystem.exists(entry.prior.backupPath);
-          if (!backupExists) throw new Error(`Backup is missing for ${entry.destination}`);
-          const bytes = await this.fileSystem.read(entry.prior.backupPath);
-          if (digest(bytes) !== entry.prior.digest) throw new Error(`Backup digest mismatch for ${entry.destination}`);
-          const write = await this.writeDurable(entry.destination, bytes);
-          if (!write.ok) throw new Error(write.error.message);
-        } else {
-          const remove = await this.fileSystem.remove(entry.destination);
-          if (!remove.ok) throw new Error(remove.error.message);
-        }
-        const exists = await this.fileSystem.exists(entry.destination);
-        if (
-          exists !== entry.prior.existed ||
-          (exists && digest(await this.fileSystem.read(entry.destination)) !== (entry.prior.existed ? entry.prior.digest : ""))
-        )
-          throw new Error(`Restored state mismatch for ${entry.destination}`);
-        restored.push(entry.operationId);
+        const result = await operation.rollback(receipt);
+        if (result.ok) externalEffects.splice(position, 1);
+        else errors.push(result.error.message);
       } catch (cause) {
         errors.push(textError(cause));
-        manualReviewPaths.push(entry.destination);
       }
     }
-    return { restored, errors, manualReviewPaths };
-  }
-  private async cleanupArtifacts(journal: RecoveryJournal): Promise<void> {
-    for (const entry of journal.entries) {
-      if (!entry.prior.existed) continue;
-      try {
-        if (await this.fileSystem.exists(entry.prior.backupPath)) await this.fileSystem.remove(entry.prior.backupPath);
-      } catch {
-        /* preserve the terminal journal */
-      }
-    }
-  }
-
-  /**
-   * Discards the run directory once the transaction reached a terminal phase.
-   *
-   * A journal is persisted so an interrupted transaction can be recovered. Once the phase is
-   * terminal and the backups are gone it has no recovery value left, and keeping it made every run
-   * leave a directory behind: the project accumulated them without bound and the recovery gate had to
-   * read every one of them on each subsequent run. A journal with paths awaiting manual review is
-   * evidence and is always kept. Directory removal is non-recursive, so it can never reach content
-   * this engine did not create.
-   */
-  private async completeJournal(journal: RecoveryJournal): Promise<void> {
-    await this.discardTerminalJournal(journal);
-    await this.releaseLock(journal.runId);
-  }
-
-  private async discardTerminalJournal(journal: RecoveryJournal): Promise<void> {
-    await this.cleanupArtifacts(journal);
-    if (journal.manualReviewPaths.length > 0) return;
-    try {
-      await this.fileSystem.remove(journalPath(journal.runId));
-      await this.fileSystem.removeDirectory?.(`${TRANSACTION_ROOT}/${journal.runId}/backups` as SafeProjectPath);
-      await this.fileSystem.removeDirectory?.(`${TRANSACTION_ROOT}/${journal.runId}` as SafeProjectPath);
-    } catch {
-      /* a directory left behind is inert; the transaction outcome is unaffected */
-    }
-  }
-
-  private async validatePlanContainment(plan: ApprovedPlan): Promise<string | undefined> {
-    // The port method must stay bound to its adapter: an unbound reference loses `this` and the
-    // containment check would throw instead of rejecting an unsafe destination.
-    const validate = this.fileSystem.validateContained?.bind(this.fileSystem);
-    if (validate === undefined) return undefined;
-    const paths = new Set<string>();
-    for (const change of plan.fileChanges) paths.add(String(change.destination));
-    for (const operation of plan.externalOperations) {
-      paths.add(String(operation.destination));
-      for (const expected of operation.expectedFiles) paths.add(String(expected.path));
-    }
-    for (const value of paths) {
-      const checked = await validate(value as SafeProjectPath);
-      if (!checked.ok) return `Unsafe planned destination ${value}: ${checked.error.message}`;
-    }
-    return undefined;
-  }
-
-  private async recoveryGate(root: CanonicalPath): Promise<string | undefined> {
-    const entries = await this.fileSystem.list(root);
-    for await (const descriptor of entries) {
-      const path = String(descriptor.path);
-      if (!path.startsWith(`${TRANSACTION_ROOT}/`) || !path.endsWith("/journal.json")) continue;
-      try {
-        const parsed = JSON.parse(decoder.decode(await this.fileSystem.read(descriptor.path))) as RecoveryJournal;
-        if (!terminal(parsed.phase)) return `Recovery is required for non-terminal journal ${parsed.runId}`;
-      } catch (cause) {
-        return `Unable to inspect transaction journal ${path}: ${textError(cause)}`;
-      }
-    }
-    const active = await this.fileSystem.exists(ACTIVE_LOCK as SafeProjectPath);
-    return active ? "An active transaction lock requires recovery or manual review" : undefined;
-  }
-
-  private async acquireLock(root: CanonicalPath, runId: RunId): Promise<Result<void>> {
-    void root;
-    if (PersistentTransactionEngine.heldLocks.has(String(runId))) return ok(undefined);
-    let ownsExistingLock = false;
-    if (await this.fileSystem.exists(ACTIVE_LOCK as SafeProjectPath)) {
-      let owner = "unknown";
-      try {
-        owner = decoder.decode(await this.fileSystem.read(ACTIVE_LOCK as SafeProjectPath));
-      } catch {
-        /* preserve the lock as evidence */
-      }
-      if (!owner.includes(String(runId))) return err(failure(`Transaction lock is active: ${owner}`, "VERIFY_FAILED"));
-      ownsExistingLock = true;
-    }
-    const lockContent = encoder.encode(JSON.stringify({ runId, acquiredAt: this.now() }));
-    const written = ownsExistingLock
-      ? ok(undefined)
-      : this.fileSystem.createExclusive !== undefined
-        ? await this.fileSystem.createExclusive(ACTIVE_LOCK as SafeProjectPath, lockContent)
-        : await this.writeDurable(ACTIVE_LOCK as SafeProjectPath, lockContent);
-    if (!written.ok) return written;
-    PersistentTransactionEngine.heldLocks.add(String(runId));
-    return ok(undefined);
-  }
-
-  private async releaseLock(runId: RunId): Promise<void> {
-    PersistentTransactionEngine.heldLocks.delete(String(runId));
-    try {
-      if (await this.fileSystem.exists(ACTIVE_LOCK as SafeProjectPath)) await this.fileSystem.remove(ACTIVE_LOCK as SafeProjectPath);
-    } catch {
-      /* leave evidence for manual recovery */
-    }
-  }
-
-  private async saveJournal(journal: RecoveryJournal): Promise<void> {
-    const target = journalPath(journal.runId);
-    const result = await this.writeDurable(target, encoder.encode(`${JSON.stringify(journal)}\n`));
-    if (!result.ok) throw new Error(result.error.message);
-  }
-
-  private async writeDurable(path: SafeProjectPath, content: Uint8Array): Promise<Result<void>> {
-    try {
-      const result =
-        this.fileSystem.writeAtomic !== undefined
-          ? await this.fileSystem.writeAtomic(path, content.slice())
-          : await this.fileSystem.write(path, content.slice());
-      if (!result.ok) return result;
-      if (this.fileSystem.fsync !== undefined) return this.fileSystem.fsync(path);
-      return ok(undefined);
-    } catch (cause) {
-      return err(failure(`Durable write failed for ${path}: ${textError(cause)}`, "WRITE_FAILED"));
-    }
-  }
-
-  private incomplete(error: string): TransactionResult {
-    return { status: "incomplete", exitCode: 3, applied: [], skipped: [], warnings: [], errors: [error], manualReviewPaths: [] };
-  }
-
-  private cancelled(): TransactionResult {
+    const reversing: RecoveryJournal = { ...journal, phase: "rolling-back", externalEffects };
+    const result = await finishReversal(this.fileSystem, this.store, reversing, this.now, attemptedEntries(journal));
+    const complete = isTerminal(result.journal);
     return {
-      status: "rolled-back",
-      exitCode: 0,
-      applied: [],
+      status: complete ? "rolled-back" : "incomplete",
+      exitCode: complete ? (wasCancelled ? 0 : 1) : 3,
+      applied: complete ? [] : receipts.map((receipt) => receipt.operationId).filter((id) => id !== MANAGED_STATE_OPERATION),
       skipped: [],
-      warnings: ["Execution cancelled before prepare"],
-      errors: [],
-      manualReviewPaths: [],
+      warnings: wasCancelled ? ["Execution cancelled"] : [],
+      errors: [...errors, ...result.errors],
+      manualReviewPaths: result.journal.manualReviewPaths,
+      journal: result.journal,
     };
+  }
+
+  private async validatePlanContainment(plan: ApprovedPlan): Promise<void> {
+    const paths = new Set<SafeProjectPath>(plan.fileChanges.map((change) => change.destination));
+    for (const operation of plan.externalOperations) {
+      paths.add(operation.destination);
+      for (const expected of operation.expectedFiles) paths.add(expected.path as SafeProjectPath);
+    }
+    for (const path of paths) {
+      const checked = await this.fileSystem.validateContained?.(path);
+      if (checked?.ok === false) throw new Error("Unsafe planned destination " + path + ": " + checked.error.message);
+    }
   }
 }
 

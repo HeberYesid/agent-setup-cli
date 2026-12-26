@@ -57,10 +57,10 @@ describe("terminal security boundary", () => {
     const output = encodedOutput(terminal);
     expect(output).toContain("npx --yes autoskills");
     expect(output).toContain("Internet");
-    expect(output).toContain("no aparecen en el plan");
+    expect(output).toContain("outside the plan");
     expect(output).toContain("rollback");
-    expect(output).toContain("no puede ser redactada");
-    expect(output.indexOf("Proceso externo independiente")).toBeLessThan(output.indexOf("¿Abrir ahora"));
+    expect(output).toContain("is not redacted");
+    expect(output.indexOf("Independent external process")).toBeLessThan(output.indexOf("Open autoskills"));
   });
   it("redacts messages, verbose context, summaries, and plan previews before terminal output", async () => {
     const terminal = new FakeTerminal(["n"]);
@@ -100,7 +100,7 @@ describe("terminal security boundary", () => {
     await expect(ui.confirmExternal(["npx", "--yes", "autoskills"], AUTOSKILLS_HANDOFF_NOTICE)).resolves.toBe(true);
 
     expect(encodedOutput(terminal)).toContain("Modo inválido");
-    expect(terminal.prompts.filter((prompt) => prompt.includes("¿Abrir ahora"))).toHaveLength(2);
+    expect(terminal.prompts.filter((prompt) => prompt.includes("Open autoskills"))).toHaveLength(2);
   });
 });
 
