@@ -22,7 +22,8 @@ const lockNames = new Set([...packageManagerLocks, "gemfile", "gemfile.lock", "r
 const sourceExtensions = new Set([".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts", ".py", ".rb", ".php", ".prisma"]);
 
 export const formatForPath = (path: string): EvidenceFormat | undefined => {
-  const name = path.split("/").pop()?.toLowerCase() ?? "";
+  const normalizedPath = path.replaceAll("\\", "/").toLowerCase();
+  const name = normalizedPath.split("/").pop() ?? "";
   const extension = name.includes(".") ? `.${name.split(".").pop() ?? ""}` : "";
   if (sourceExtensions.has(extension)) return "source-extension";
   if (tomlNames.has(name)) return "toml";
@@ -30,6 +31,8 @@ export const formatForPath = (path: string): EvidenceFormat | undefined => {
   if (yamlNames.has(name) || extension === ".yml" || extension === ".yaml") return "yaml";
   if (jsonNames.has(name) || extension === ".json") return "json";
   if (lockNames.has(name) || name.endsWith(".lock")) return "lockfile";
+  if (/^(?:dockerfile(?:\..+)?|.+\.dockerfile)$/u.test(name) || extension === ".tf") return "text";
+  if (extension === ".sql" && /(?:^|\/)migrations\//u.test(normalizedPath)) return "text";
   return undefined;
 };
 
@@ -158,16 +161,20 @@ const isTomlValue = (value: string): boolean => {
 
 const validateYamlLike = (text: string): Result<void, ParseFailure> => {
   let previousIndent = 0;
+  let blockIndent: number | undefined;
   for (const [lineIndex, raw] of text.split(/\r?\n/u).entries()) {
     const line = raw.trimEnd();
     if (line.trim() === "" || line.trimStart().startsWith("#") || line.trim() === "---") continue;
     const indent = line.length - line.trimStart().length;
+    if (blockIndent !== undefined && indent > blockIndent) continue;
+    blockIndent = undefined;
     if (indent % 2 !== 0 || indent > previousIndent + 2)
       return err({ location: `${lineIndex + 1}:1`, message: "Indentación YAML inválida" });
     const content = line.trim();
     if (!content.startsWith("-") && !content.includes(":"))
       return err({ location: `${lineIndex + 1}:1`, message: "Entrada YAML inválida" });
     if (content.endsWith(":") || content.startsWith("- ") || content.includes(": ")) previousIndent = indent;
+    if (/:\s*[|>][+\d-]*(?:\s+#.*)?$/u.test(content)) blockIndent = indent;
   }
   return ok(undefined);
 };

@@ -39,7 +39,7 @@ const invoke = async (...args: string[]) => {
   }
 };
 
-const selected = ["--components", "rule.project-safety,command.review-project,hook.guard-lockfile,mcp.workspace-filesystem"];
+const selected = ["--components", "rule.project-safety,command.review-project,hook.guard-lockfile,mcp.context7"];
 
 describe("planes locales y sincronización", () => {
   it("previsualiza en JSON, conserva la huella entre comandos y configura los destinos de cada agente compatible", async () => {
@@ -83,7 +83,7 @@ describe("planes locales y sincronización", () => {
       "--agents",
       "opencode,kiro,claude-code,codex",
       "--components",
-      "mcp.workspace-filesystem,hook.guard-lockfile,command.review-project,rule.project-safety",
+      "mcp.context7,hook.guard-lockfile,command.review-project,rule.project-safety",
     ];
     expect(await invoke("diff", ...argsReordered)).toMatchObject({ code: 0, doc: { fingerprint: general.doc?.fingerprint } });
     expect(await invoke("sync", ...args, "--check")).toMatchObject({ code: 1, doc: { fingerprint: general.doc?.fingerprint } });
@@ -144,7 +144,7 @@ describe("planes locales y sincronización", () => {
     const manual = { command: "local", args: ["literal-privado-del-mcp"] };
     await writeFile(join(root, ".mcp.json"), JSON.stringify({ mcpServers: { chrome_devtools: manual } }) + "\n");
     await writeFile(join(root, "AGENTS.md"), "Una personalización con una clave literal-privado-del-markdown\n");
-    const args = ["sync", "--path", root, "--components", "mcp.workspace-filesystem,rule.project-safety"];
+    const args = ["sync", "--path", root, "--components", "mcp.context7,rule.project-safety"];
     const preview = await invoke(...args);
     expect(preview.doc?.changes).toEqual(
       expect.arrayContaining([
@@ -160,16 +160,16 @@ describe("planes locales y sincronización", () => {
     expect(preview.raw).not.toContain("literal-privado");
     expect(await invoke(...args, "--apply", preview.doc!.fingerprint!)).toMatchObject({ code: 0, doc: { status: "success" } });
     const saved = JSON.parse(await readFile(join(root, ".ai/project.json"), "utf8")) as unknown;
-    expect(saved).toMatchObject({ ...profile, components: ["mcp.workspace-filesystem", "rule.project-safety"] });
+    expect(saved).toMatchObject({ ...profile, components: ["mcp.context7", "rule.project-safety"] });
     const mcp = JSON.parse(await readFile(join(root, ".mcp.json"), "utf8")) as unknown;
-    expect(mcp).toMatchObject({ mcpServers: { chrome_devtools: manual, "workspace-filesystem": { command: "npx" } } });
+    expect(mcp).toMatchObject({ mcpServers: { chrome_devtools: manual, context7: { url: "https://mcp.context7.com/mcp" } } });
   });
 
   it("preserva conflictos sin exponer sus valores y detecta el trabajo pendiente", async () => {
     const root = await project();
-    const original = JSON.stringify({ mcpServers: { "workspace-filesystem": { command: "personal", args: ["literal-privado"] } } });
+    const original = JSON.stringify({ mcpServers: { context7: { command: "personal", args: ["literal-privado"] } } });
     await writeFile(join(root, ".mcp.json"), original);
-    const args = ["sync", "--path", root, "--agents", "claude-code", "--components", "mcp.workspace-filesystem"];
+    const args = ["sync", "--path", root, "--agents", "claude-code", "--components", "mcp.context7"];
     const preview = await invoke(...args, "--check");
     expect(preview).toMatchObject({
       code: 1,
@@ -211,15 +211,7 @@ describe("planes locales y sincronización", () => {
   it("omite componentes incompatibles y conserva la configuración JSONC de OpenCode", async () => {
     const root = await project();
     await writeFile(join(root, "opencode.jsonc"), "{\n  // Configuración manual\n}\n");
-    const args = [
-      "sync",
-      "--path",
-      root,
-      "--agents",
-      "opencode",
-      "--components",
-      "mcp.workspace-filesystem,mcp.stripe,command.review-project",
-    ];
+    const args = ["sync", "--path", root, "--agents", "opencode", "--components", "mcp.context7,mcp.github,command.review-project"];
     const preview = await invoke(...args);
     expect(preview).toMatchObject({
       code: 0,

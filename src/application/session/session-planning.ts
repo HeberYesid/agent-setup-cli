@@ -32,6 +32,7 @@ export const confirmStack = async (analysis: StackAnalysis, ui: UserInteraction)
 };
 
 export interface PlanningContext {
+  readonly explain?: (message: string) => void;
   readonly root: CanonicalPath;
   readonly runId: RunId;
   readonly input: SessionInput;
@@ -63,9 +64,12 @@ export const prepareSessionPlan = async (context: PlanningContext, dependencies:
   const requested = input.components ?? profile?.components?.filter((id) => !excluded.has(id));
   const view = createComponentSelectionView(
     definitions.filter(({ id }) => !excluded.has(id)),
-    { stack, cliRecommendations: recommendations, ...(catalog === undefined ? {} : { catalog }) },
+    { stack, ...(agents ? { agents } : {}), cliRecommendations: recommendations, ...(catalog === undefined ? {} : { catalog }) },
     mode === "manual" || requested !== undefined,
   );
+  if (input.verbose)
+    for (const { definition, assessment } of view.components)
+      if (assessment) context.explain?.(definition.id + " - " + String(assessment.score) + "/100 - " + assessment.reason);
   const selections = await selectComponents(view, mode, ui, warnings, requested);
   const pilotChrome = snapshot !== undefined && profile !== undefined && (await reservesPilotChrome(snapshot, profile));
   const compatible = selections.filter(({ definition }) => {

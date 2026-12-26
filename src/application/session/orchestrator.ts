@@ -267,6 +267,7 @@ export class SessionOrchestrator implements SessionOrchestratorPort {
       warnings.push(...(catalogContext?.warnings ?? []));
       const prepared = await prepareSessionPlan(
         {
+          explain: (message) => render("info", "catalog", message),
           root,
           runId,
           input,

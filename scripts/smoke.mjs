@@ -53,7 +53,7 @@ try {
     const file = join(installedRoot, relative);
     assert.match(
       relative,
-      /^(?:dist\/.*\.(?:js|ts|map)|resources\/metodologia\/.*\.(?:md|mjs)|package\.json|LICENSE|README\.md|PROCEDENCIA\.md)$/,
+      /^(?:dist\/.*\.(?:js|ts|map)|dist\/(?:domain\/catalog\/(?:cli-rules|trust)|infrastructure\/agent\/components)\.json|resources\/metodologia\/.*\.(?:md|mjs)|package\.json|LICENSE|README\.md|PROCEDENCIA\.md)$/,
     );
     const text = await readFile(file, "utf8");
     assert.doesNotMatch(

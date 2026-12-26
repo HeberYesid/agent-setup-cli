@@ -1,11 +1,12 @@
+import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { asSafeProjectPath } from "../src/domain/index.js";
 import type { ProjectEntry, ProjectEntryKind, ProjectValidationPort } from "../src/domain/index.js";
 import { NodeProjectGateway } from "../src/infrastructure/fs/project-gateway.js";
 
-const root = "C:\\virtual\\input";
-const canonicalRoot = "C:\\virtual\\canonical";
-const canonicalDisplayRoot = "C:/virtual/canonical";
+const root = resolve("virtual", "input");
+const canonicalRoot = resolve("virtual", "canonical");
+const canonicalDisplayRoot = canonicalRoot.replaceAll("\\", "/");
 
 class ValidationFake implements ProjectValidationPort {
   readonly files = new Map<string, Uint8Array>();

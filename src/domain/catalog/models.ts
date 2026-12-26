@@ -41,6 +41,7 @@ export interface ComponentGroup {
 }
 
 export interface ComponentView {
+  readonly assessment?: import("./trust.js").Assessment;
   readonly definition: ComponentDefinition;
   readonly compatibility: CompatibilityDecision;
   readonly origin?: string;
@@ -56,6 +57,7 @@ export interface RecommendationInput {
 }
 
 export interface CompatibilityInput {
+  readonly agents?: readonly import("../agent/models.js").AgentId[];
   readonly stack: import("../project/models.js").ConfirmedStack;
   readonly cliRecommendations: readonly import("../project/models.js").CliRecommendation[];
 }
