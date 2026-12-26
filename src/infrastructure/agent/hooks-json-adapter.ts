@@ -193,8 +193,17 @@ export class HooksJsonAdapter implements ComponentAdapter<AgentHookComponentDefi
     this.codec = codec;
   }
 
+  public get agents(): readonly AgentId[] {
+    return [this.profile.agent];
+  }
+
   public supports(component: AgentHookComponentDefinition): boolean {
-    return component.type === "agent-hook" && component.hook !== undefined && validateAgentHook(component.hook).ok;
+    return (
+      component.type === "agent-hook" &&
+      component.hook !== undefined &&
+      validateAgentHook(component.hook).ok &&
+      this.supportsHook(component)
+    );
   }
 
   private supportsHook(component: AgentHookComponentDefinition): boolean {
@@ -202,7 +211,7 @@ export class HooksJsonAdapter implements ComponentAdapter<AgentHookComponentDefi
   }
 
   public async inspect(_ctx: InspectionContext, component: AgentHookComponentDefinition): Promise<CurrentComponentState> {
-    if (!(await this.targets.handles(this.profile.agent, "agent-hook")) || !this.supportsHook(component))
+    if (!(await this.targets.handles(this.profile.agent, "agent-hook")) || !this.supports(component))
       return { present: false, destinations: [] };
     const source = await this.readSource();
     if (!source.ok) return { present: false, destinations: [this.destination] };
@@ -220,7 +229,7 @@ export class HooksJsonAdapter implements ComponentAdapter<AgentHookComponentDefi
     components: readonly AgentHookComponentDefinition[],
   ): Promise<readonly ProposedOperation[]> {
     if (!(await this.targets.handles(this.profile.agent, "agent-hook"))) return [];
-    const selected = components.filter((component) => this.supports(component) && this.supportsHook(component));
+    const selected = components.filter((component) => this.supports(component));
     selected.sort((left, right) => left.id.localeCompare(right.id));
     const primary = selected[0];
     if (primary === undefined) return [];

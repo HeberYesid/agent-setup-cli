@@ -81,6 +81,16 @@ it("previews, migrates a single Chrome through the transaction engine and stays 
   const next = await preview(["--path", moved]);
   expect(next.files).toEqual([{ destination: ".codex/config.toml", action: "modify" }]);
 });
+it("uses only the saved destinations when reusing a Chrome profile", async () => {
+  const { root, toml, original } = await fixture();
+  const args = ["--path", root, "--agents", "kiro"];
+  const plan = await preview(args);
+  expect(plan.files.map(({ destination }) => destination)).toEqual([profilePath, ".kiro/settings/mcp.json"]);
+  await pilotMcp([...args, "--apply", plan.fingerprint]);
+  expect(await preview(["--path", root])).toMatchObject({ agents: ["kiro"], files: [] });
+  expect(await readFile(toml, "utf8")).toBe(original);
+});
+
 it("rejects changed input after consent and leaves manual edits alone", async () => {
   const { args, toml, original, root } = await fixture();
   const plan = await preview(args);

@@ -311,13 +311,16 @@ export class SessionOrchestrator implements SessionOrchestratorPort {
       })),
     ];
     const recommendations = recommendClis(stack);
+    let projectionService: ComponentInspectionProjection;
     let mode: RunMode;
     let selections: SelectedComponent[];
     try {
       mode = await ui.chooseMode(input.mode);
+      projectionService = this.dependencies.projectionFactory(root, agents);
+      const agentAvailability = await projectionService.agentAvailability(definitions);
       const view = createComponentSelectionView(
         definitions,
-        { stack, cliRecommendations: recommendations, ...(catalog === undefined ? {} : { catalog }) },
+        { stack, cliRecommendations: recommendations, agentAvailability },
         mode === "manual",
       );
       selections = await this.selectComponents(view, mode, ui, warnings);
@@ -327,7 +330,7 @@ export class SessionOrchestrator implements SessionOrchestratorPort {
     const noChanges = () => this.finish(withAnalysis({ ...baseSummary(runId, "success", 0), warnings }, analysis), render);
     if (selections.length === 0) return noChanges();
 
-    const projection = await this.dependencies.projectionFactory(root, agents).project({
+    const projection = await projectionService.project({
       root,
       stack,
       cliRecommendations: recommendations,
@@ -419,8 +422,10 @@ export class SessionOrchestrator implements SessionOrchestratorPort {
     ui: UserInteraction,
     warnings: string[],
   ): Promise<SelectedComponent[]> {
-    if (mode !== "manual" || view.components.length === 0)
+    if (mode === "auto" || view.components.length === 0) {
+      ui.showComponents?.(view, mode);
       return view.components.map(({ definition, compatibility }) => ({ definition, compatibility, incompatibleOverride: false }));
+    }
 
     const ids = await ui.selectComponents(view, mode);
     const byId = new Map(view.components.map((candidate) => [candidate.definition.id, candidate]));

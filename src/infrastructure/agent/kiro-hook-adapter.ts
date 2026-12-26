@@ -174,6 +174,8 @@ export class KiroHookAdapter implements ComponentAdapter<AgentHookComponentDefin
     this.codec = codec;
   }
 
+  public readonly agents = ["kiro"] as const;
+
   public supports(component: AgentHookComponentDefinition): boolean {
     return component.type === "agent-hook" && component.hook !== undefined && validateAgentHook(component.hook).ok;
   }

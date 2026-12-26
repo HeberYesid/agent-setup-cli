@@ -77,6 +77,7 @@ const makeOrchestrator = (overrides: Partial<ConstructorParameters<typeof Sessio
     componentDefinitions: [component],
     projectionFactory: () =>
       ({
+        agentAvailability: async () => new Map(),
         project: async () =>
           ok({
             components: [

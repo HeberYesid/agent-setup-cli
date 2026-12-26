@@ -179,6 +179,10 @@ export class InteractiveUserInteraction implements UserInteraction {
     }
   }
 
+  showComponents(view: ComponentSelectionView, mode: RunMode): void {
+    for (const line of formatComponentCatalog(view, mode, this.presentation).lines) this.terminal.write(line);
+  }
+
   async selectComponents(
     view: ComponentSelectionView,
     mode: RunMode = "manual",

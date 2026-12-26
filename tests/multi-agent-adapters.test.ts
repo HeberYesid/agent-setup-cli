@@ -5,6 +5,7 @@ import {
   AGENT_DESCRIPTORS,
   DEFERRED_AGENTS,
   agentCapability,
+  createComponentSelectionView,
   agentsSupporting,
   asCanonicalPath,
   asSafeProjectPath,
@@ -51,6 +52,7 @@ import type {
   KiroMcpComponentDefinition,
   AgentRuleComponentDefinition,
 } from "../src/infrastructure/agent/index.js";
+import { formatComponentCatalog } from "../src/cli/presentation.js";
 import { FakeFileSystem } from "./support/fakes.js";
 
 const rootResult = asCanonicalPath("/virtual/project");
@@ -629,14 +631,47 @@ describe("projection across several agents", () => {
   const projectionFor = (fileSystem: FakeFileSystem, resolver: ReturnType<typeof createFixedAgentTargetResolver>) =>
     createComponentInspectionProjection({
       fileSystem,
+      agentTargets: () => resolver.targets(),
       adapters: [
         createClaudeCodeMcpAdapter(fileSystem, resolver),
         createOpenCodeMcpAdapter(fileSystem, resolver),
         createCodexMcpAdapter(fileSystem, resolver),
         createClaudeRulesAdapter(fileSystem, resolver),
         createCodexHookAdapter(fileSystem, resolver),
+        createClaudeCodeHookAdapter(fileSystem, resolver),
+        createKiroHookAdapter(fileSystem, undefined, resolver),
+        createOpenCodeCommandAdapter(fileSystem, resolver),
       ],
     });
+
+  it("shows the union and preserves the separate stack decision", async () => {
+    const definitions = [savedHook, commandHook, command, stdioServer, rule];
+    const projection = projectionFor(new FakeFileSystem(), only("codex", "opencode", "kiro"));
+    const agentAvailability = await projection.agentAvailability(definitions);
+    const view = createComponentSelectionView(definitions, { stack, cliRecommendations: [], agentAvailability }, true);
+    expect(view.components.find(({ definition }) => definition.id === savedHook.id)?.availableAgents).toEqual(["kiro"]);
+    expect(view.components.find(({ definition }) => definition.id === command.id)?.availableAgents).toEqual(["opencode"]);
+    expect(view.components.find(({ definition }) => definition.id === commandHook.id)?.availableAgents).toEqual(["kiro", "codex"]);
+    const rendered = formatComponentCatalog(view, "manual");
+    expect(rendered.lines.join("\n")).toContain("kiro, codex");
+    const codex = projectionFor(new FakeFileSystem(), only("codex"));
+    const codexAvailability = await codex.agentAvailability(definitions);
+    const codexView = createComponentSelectionView(definitions, { stack, cliRecommendations: [], agentAvailability: codexAvailability });
+    expect(codexView.components.map(({ definition }) => definition.id)).toEqual([stdioServer.id, commandHook.id]);
+  });
+
+  it("projects an agent action only to the selected adapter that supports it", async () => {
+    const promptHook = { ...savedHook, hook: { ...savedHook.hook, trigger: "Stop" as const } };
+    const projection = projectionFor(new FakeFileSystem(), only("claude-code", "codex"));
+    const result = await projection.project({ ...ctx, selected: [{ definition: commandHook }, { definition: promptHook }] });
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.value.fileChanges.find(({ destination }) => destination === CODEX_HOOKS_PATH)?.componentIds).toEqual([commandHook.id]);
+    expect(result.value.fileChanges.find(({ destination }) => destination === CLAUDE_SETTINGS_PATH)?.componentIds).toEqual([
+      promptHook.id,
+      commandHook.id,
+    ]);
+  });
 
   it("fans one component out to every targeted agent destination", async () => {
     const fileSystem = new FakeFileSystem();

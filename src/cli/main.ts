@@ -79,6 +79,8 @@ export const usageText = (): string =>
     "  -V, --version          Muestra la versión en stdout.",
     "",
     "Subcomandos:",
+    "  " + subcommandUsage.catalog,
+    "                         Lista los componentes integrados y sus agentes compatibles en JSON.",
     "  " + subcommandUsage.mcp,
     "                         Importa Chrome del piloto. Por defecto solo muestra el plan.",
     "  " + subcommandUsage.methodology,

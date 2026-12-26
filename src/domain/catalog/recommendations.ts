@@ -266,12 +266,16 @@ const viewFor = (
   definition: ComponentDefinition,
   input: CompatibilityInput,
   incompatibleOverride?: "approved" | "rejected",
-): ComponentView => ({
-  definition,
-  compatibility: evaluateCompatibility(definition.compatibility, input),
-  origin: componentOrigin(definition),
-  ...(incompatibleOverride === undefined ? {} : { incompatibleOverride }),
-});
+): ComponentView => {
+  const availableAgents = input.agentAvailability?.get(definition.id);
+  return {
+    definition,
+    ...(availableAgents === undefined ? {} : { availableAgents }),
+    compatibility: evaluateCompatibility(definition.compatibility, input),
+    origin: componentOrigin(definition),
+    ...(incompatibleOverride === undefined ? {} : { incompatibleOverride }),
+  };
+};
 
 export const compareComponentDefinitions = compareComponents;
 
@@ -302,11 +306,12 @@ export const createComponentSelectionView = (
   input: CompatibilityInput,
   manual = false,
 ): ComponentSelectionView => {
+  const available = components.filter((component) => input.agentAvailability?.get(component.id)?.length !== 0);
   if (manual) {
-    const grouped = groupComponentsByType(components, input);
+    const grouped = groupComponentsByType(available, input);
     return { components: grouped.components, groups: grouped.groups, cliRecommendations: input.cliRecommendations };
   }
-  return { components: recommendComponents(components, input), cliRecommendations: input.cliRecommendations };
+  return { components: recommendComponents(available, input), cliRecommendations: input.cliRecommendations };
 };
 
 export const removeComponentRecommendations = <T extends { readonly definition: ComponentDefinition }>(

@@ -176,6 +176,8 @@ export class CodexMcpAdapter implements ComponentAdapter<KiroMcpComponentDefinit
     this.destination = destination.value;
   }
 
+  public readonly agents = ["codex"] as const;
+
   public supports(component: KiroMcpComponentDefinition): boolean {
     return component.type === "mcp-server" && component.mcp !== undefined;
   }
