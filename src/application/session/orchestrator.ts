@@ -1,11 +1,14 @@
+import { createExecutionSummary } from "../../domain/observability/transaction-summary.js";
+import { recommendClis } from "../../domain/catalog/recommendations.js";
 import { randomUUID } from "node:crypto";
 import type {
+  CanonicalPath,
   ApprovalPolicy,
   AutoSkillsGateway,
   ChangePlanner,
   Clock,
   ComponentDefinition,
-  ComponentId,
+  ComponentSelectionView,
   ConfirmedStack,
   FileSystemPort,
   ProjectGateway,
@@ -19,7 +22,6 @@ import type {
   StackAnalysis,
   StackDetectorRegistry,
   TransactionEngine,
-  TransactionResult,
   UserInteraction,
   UuidGenerator,
   SessionOrchestratorPort,
@@ -31,7 +33,6 @@ import {
   createComponentSelectionView,
   digestConfirmedItems,
   err,
-  evaluateCompatibility,
   isRunMode,
   ok,
   parseRecognizedEvidence,
@@ -47,7 +48,7 @@ import { aggregateDetections } from "../../domain/project/stack.js";
 import { formatForPath } from "../../domain/project/evidence.js";
 
 export interface SessionStackAnalyzer {
-  analyze(root: import("../../domain/index.js").CanonicalPath, policy: ScanPolicy): Promise<Result<StackAnalysis, EvidenceError>>;
+  analyze(root: CanonicalPath, policy: ScanPolicy): Promise<Result<StackAnalysis, EvidenceError>>;
 }
 
 export type RecoveryLookup =
@@ -56,7 +57,7 @@ export type RecoveryLookup =
   | { readonly kind: "corrupt"; readonly path: string; readonly detail: string };
 
 export interface RecoveryJournalReader {
-  find(root: import("../../domain/index.js").CanonicalPath): Promise<RecoveryLookup>;
+  find(root: CanonicalPath): Promise<RecoveryLookup>;
 }
 
 export interface SessionTransactionContext {
@@ -71,27 +72,19 @@ export interface SessionDependencies {
   readonly projectGateway: ProjectGateway;
   readonly stackAnalyzer: SessionStackAnalyzer;
   readonly detectorRegistry?: StackDetectorRegistry;
-  readonly catalogFactory?: (root: import("../../domain/index.js").CanonicalPath) => AutoSkillsGateway;
+  readonly catalogFactory?: (root: CanonicalPath) => AutoSkillsGateway;
   readonly componentDefinitions?: readonly ComponentDefinition[];
-  readonly projectComponents?: (root: import("../../domain/index.js").CanonicalPath) => Promise<readonly ComponentDefinition[]>;
-  readonly projectionFactory: (
-    root: import("../../domain/index.js").CanonicalPath,
-    agents?: readonly import("../../domain/index.js").AgentId[],
-  ) => ComponentInspectionProjection;
+  readonly projectComponents?: (root: CanonicalPath) => Promise<readonly ComponentDefinition[]>;
+  readonly projectionFactory: (root: CanonicalPath, agents?: readonly AgentId[]) => ComponentInspectionProjection;
   readonly planner: ChangePlanner;
   readonly approvalPolicy: ApprovalPolicy;
-  readonly transactionFactory: (
-    root: import("../../domain/index.js").CanonicalPath,
-    context?: SessionTransactionContext,
-  ) => TransactionEngine;
-  readonly recoveryFactory?: (root: import("../../domain/index.js").CanonicalPath) => RecoveryJournalReader;
+  readonly transactionFactory: (root: CanonicalPath, context?: SessionTransactionContext) => TransactionEngine;
+  readonly recoveryFactory?: (root: CanonicalPath) => RecoveryJournalReader;
   /**
    * Reports which agents already have a documented footprint in the project. Used only to preselect
    * the interactive answer; it never decides the target set on its own.
    */
-  readonly agentDetector?: (
-    root: import("../../domain/index.js").CanonicalPath,
-  ) => Promise<readonly import("../../domain/index.js").AgentId[]>;
+  readonly agentDetector?: (root: CanonicalPath) => Promise<readonly AgentId[]>;
   readonly uuid?: UuidGenerator;
   readonly clock?: Clock;
   readonly scanPolicy?: ScanPolicy;
@@ -155,6 +148,16 @@ const baseSummary = (
   manualReviewPaths: [],
 });
 
+const interactionFailure = (runId: RunId, cause: unknown): ExecutionSummary =>
+  isCancellation(cause) ? baseSummary(runId, "cancelled", 0) : baseSummary(runId, "invalid-input", 2, [messageOf(cause)]);
+
+type Render = (
+  level: RedactedEvent["level"],
+  category: RedactedEvent["category"],
+  message: string,
+  context?: Record<string, unknown>,
+) => void;
+
 const withAnalysis = (summary: ExecutionSummary, analysis: StackAnalysis): ExecutionSummary => ({
   ...summary,
   analysis: {
@@ -171,10 +174,7 @@ export class ProjectEvidenceStackAnalyzer implements SessionStackAnalyzer {
     private readonly registry: StackDetectorRegistry,
   ) {}
 
-  public async analyze(
-    root: import("../../domain/index.js").CanonicalPath,
-    policy: ScanPolicy,
-  ): Promise<Result<StackAnalysis, EvidenceError>> {
+  public async analyze(root: CanonicalPath, policy: ScanPolicy): Promise<Result<StackAnalysis, EvidenceError>> {
     const claims = [] as import("../../domain/index.js").DetectionClaim[];
     let files = 0;
     let bytes = 0;
@@ -205,7 +205,7 @@ export class ProjectEvidenceStackAnalyzer implements SessionStackAnalyzer {
 
 export class FileSystemRecoveryJournalReader implements RecoveryJournalReader {
   public constructor(private readonly fileSystem: FileSystemPort) {}
-  public async find(root: import("../../domain/index.js").CanonicalPath): Promise<RecoveryLookup> {
+  public async find(root: CanonicalPath): Promise<RecoveryLookup> {
     for await (const descriptor of this.fileSystem.list(root)) {
       const path = String(descriptor.path);
       if (!path.startsWith(".auto-ai-setup/transactions/") || !path.endsWith("/journal.json")) continue;
@@ -238,85 +238,32 @@ export class SessionOrchestrator implements SessionOrchestratorPort {
 
   public async run(input: SessionInput, ui: UserInteraction): Promise<ExecutionSummary> {
     const runId = this.uuid.next();
-    const render = (
-      level: RedactedEvent["level"],
-      category: RedactedEvent["category"],
-      message: string,
-      context?: Record<string, unknown>,
-    ): void => ui.render(event(runId, this.clock, this.redactor, level, category, message, context));
+    const render: Render = (level, category, message, context): void =>
+      ui.render(event(runId, this.clock, this.redactor, level, category, message, context));
     if (input.mode !== undefined && !isRunMode(input.mode))
-      return this.finish(baseSummary(runId, "invalid-input", 2, ["Modo inválido. Los únicos modos válidos son auto y manual"]), ui, render);
+      return this.finish(baseSummary(runId, "invalid-input", 2, ["Modo inválido. Los únicos modos válidos son auto y manual"]), render);
     let requestedPath: string;
     try {
       requestedPath = input.targetPath ?? (await ui.chooseTarget());
     } catch (cause) {
-      return this.finish(
-        baseSummary(
-          runId,
-          isCancellation(cause) ? "cancelled" : "invalid-input",
-          isCancellation(cause) ? 0 : 2,
-          isCancellation(cause) ? [] : [messageOf(cause)],
-        ),
-        ui,
-        render,
-      );
+      return this.finish(interactionFailure(runId, cause), render);
     }
     const validated = await this.dependencies.projectGateway.validateDirectory(requestedPath);
     if (!validated.ok)
-      return this.finish(baseSummary(runId, "invalid-input", 2, [`${validated.error.check}: ${validated.error.message}`]), ui, render);
+      return this.finish(baseSummary(runId, "invalid-input", 2, [`${validated.error.check}: ${validated.error.message}`]), render);
     const root = validated.value.root;
     render("info", "project", `Proyecto ${validated.value.kind}: ${root}`, { projectFileCount: validated.value.projectFileCount });
 
-    const recoveryReader = this.dependencies.recoveryFactory?.(root);
-    if (input.recover || recoveryReader !== undefined) {
-      const lookup = (await recoveryReader?.find(root)) ?? { kind: "none" };
-      if (lookup.kind === "corrupt") {
-        render("error", "transaction", "Journal de transacción ilegible; se requiere revisión manual", { path: lookup.path });
-        return this.finish(
-          {
-            ...baseSummary(runId, "incomplete", 3, [
-              `El journal de transacción no pudo leerse (${lookup.detail}); revisa el estado del proyecto manualmente`,
-            ]),
-            manualReviewPaths: [lookup.path as never],
-          },
-          ui,
-          render,
-        );
-      }
-      if (input.recover && lookup.kind === "none")
-        return this.finish(
-          baseSummary(runId, "invalid-input", 2, ["No hay una transacción recuperable para la ruta seleccionada"]),
-          ui,
-          render,
-        );
-      if (lookup.kind === "recoverable") {
-        if (input.recover || (await this.confirmRecovery(ui, lookup.journal))) {
-          const recovery = await this.dependencies.transactionFactory(root).recover(lookup.journal);
-          const summary = this.recoverySummary(runId, recovery);
-          return this.finish(summary, ui, render);
-        }
-        // A declined recovery must not look like a clean run: an automated caller never confirms, so
-        // without this warning the pending transaction would leave no trace in the summary.
-        return this.finish(
-          {
-            ...baseSummary(runId, "cancelled", 0),
-            warnings: [
-              `Hay una transacción incompleta pendiente (${lookup.journal.runId}); vuelve a ejecutar con --recover para restaurar el estado previo`,
-            ],
-          },
-          ui,
-          render,
-        );
-      }
-    }
+    const recovery = await this.checkRecovery(root, runId, input.recover, ui, render);
+    if (recovery) return this.finish(recovery, render);
 
     let analysis: StackAnalysis;
     try {
       const result = await this.dependencies.stackAnalyzer.analyze(root, this.policy);
-      if (!result.ok) return this.finish(baseSummary(runId, "invalid-input", 2, [result.error.message]), ui, render);
+      if (!result.ok) return this.finish(baseSummary(runId, "invalid-input", 2, [result.error.message]), render);
       analysis = result.value;
     } catch (cause) {
-      return this.finish(baseSummary(runId, "invalid-input", 2, [messageOf(cause)]), ui, render);
+      return this.finish(baseSummary(runId, "invalid-input", 2, [messageOf(cause)]), render);
     }
     render("info", "stack", analysis.items.length === 0 ? "No se detectó un Stack compatible" : "Stack detectado", {
       items: analysis.items,
@@ -327,19 +274,7 @@ export class SessionOrchestrator implements SessionOrchestratorPort {
     try {
       stack = await this.confirmStack(analysis, ui);
     } catch (cause) {
-      return this.finish(
-        withAnalysis(
-          baseSummary(
-            runId,
-            isCancellation(cause) ? "cancelled" : "invalid-input",
-            isCancellation(cause) ? 0 : 2,
-            isCancellation(cause) ? [] : [messageOf(cause)],
-          ),
-          analysis,
-        ),
-        ui,
-        render,
-      );
+      return this.finish(withAnalysis(interactionFailure(runId, cause), analysis), render);
     }
     // Which agents a run configures is a user decision, not an inference: without this step every
     // supported agent would receive configuration on a project that carries no footprint yet.
@@ -347,19 +282,7 @@ export class SessionOrchestrator implements SessionOrchestratorPort {
     try {
       agents = await this.resolveAgents(root, input, ui);
     } catch (cause) {
-      return this.finish(
-        withAnalysis(
-          baseSummary(
-            runId,
-            isCancellation(cause) ? "cancelled" : "invalid-input",
-            isCancellation(cause) ? 0 : 2,
-            isCancellation(cause) ? [] : [messageOf(cause)],
-          ),
-          analysis,
-        ),
-        ui,
-        render,
-      );
+      return this.finish(withAnalysis(interactionFailure(runId, cause), analysis), render);
     }
     if (agents !== undefined) {
       render("info", "project", "Agentes seleccionados", { agents });
@@ -369,39 +292,11 @@ export class SessionOrchestrator implements SessionOrchestratorPort {
             { ...baseSummary(runId, "success", 0), warnings: ["No se seleccionó ningún agente; no hay nada que configurar"] },
             analysis,
           ),
-          ui,
           render,
         );
     }
 
-    let catalog: CatalogSnapshot | undefined;
-    let catalogGateway: AutoSkillsGateway | undefined;
-    const catalogWarnings: string[] = [];
-    if (this.dependencies.catalogFactory !== undefined) {
-      catalogGateway = this.dependencies.catalogFactory(root);
-      const command = ["npx", "--yes", "autoskills"] as const;
-      const authorized = ui.confirmExternal !== undefined && (await ui.confirmExternal(command, AUTOSKILLS_HANDOFF_NOTICE));
-      if (authorized) {
-        const interactive = catalogGateway.runInteractive;
-        if (interactive !== undefined) {
-          ui.pauseForExternalProcess?.();
-          try {
-            const completed = await interactive.call(catalogGateway);
-            if (!completed.ok)
-              catalogWarnings.push(
-                completed.error.cause === undefined ? completed.error.message : `${completed.error.message}: ${completed.error.cause}`,
-              );
-            else render("info", "catalog", "Autoskills finalizó; continuando con la configuración del proyecto");
-          } finally {
-            ui.resumeAfterExternalProcess?.();
-          }
-        } else {
-          const listed = await catalogGateway.list();
-          if (listed.ok) catalog = listed.value;
-          else catalogWarnings.push(listed.error.message);
-        }
-      } else catalogWarnings.push("Ejecución de autoskills cancelada");
-    }
+    const { catalog, catalogGateway, warnings } = await this.loadCatalog(root, ui, render);
     const definitions = [
       ...(this.dependencies.projectComponents
         ? await this.dependencies.projectComponents(root)
@@ -415,62 +310,22 @@ export class SessionOrchestrator implements SessionOrchestratorPort {
         source: { kind: "catalog", origin: entry.origin.repository, revision: entry.origin.commit, digest: catalog!.manifestDigest },
       })),
     ];
-    const modeResult = await this.chooseMode(input.mode, ui);
-    if (!modeResult.ok)
-      return this.finish(withAnalysis(baseSummary(runId, "invalid-input", 2, [modeResult.message]), analysis), ui, render);
-    const recommendations = (await import("../../domain/catalog/recommendations.js")).recommendClis(stack);
-    const view = createComponentSelectionView(
-      definitions,
-      { stack, cliRecommendations: recommendations, ...(catalog === undefined ? {} : { catalog }) },
-      modeResult.value === "manual",
-    );
-    let selectedIds: readonly ComponentId[] = [];
-    if (definitions.length > 0) {
-      if (modeResult.value === "auto") {
-        // Automatic mode derives its selection from the compatible components in the view. It never
-        // delegates to an interactive selector, so an automated run performs no prompt at all.
-        selectedIds = view.components.filter((candidate) => candidate.compatibility.compatible).map((candidate) => candidate.definition.id);
-      } else {
-        try {
-          selectedIds = await ui.selectComponents(view, modeResult.value);
-        } catch (cause) {
-          return this.finish(
-            withAnalysis(
-              baseSummary(
-                runId,
-                isCancellation(cause) ? "cancelled" : "invalid-input",
-                isCancellation(cause) ? 0 : 2,
-                isCancellation(cause) ? [] : [messageOf(cause)],
-              ),
-              analysis,
-            ),
-            ui,
-            render,
-          );
-        }
-      }
-    }
-    const byId = new Map(definitions.map((definition) => [definition.id, definition]));
-    if (selectedIds.some((id) => !byId.has(id)))
-      return this.finish(
-        withAnalysis(baseSummary(runId, "invalid-input", 2, ["La selección contiene un componente desconocido"]), analysis),
-        ui,
-        render,
+    const recommendations = recommendClis(stack);
+    let mode: RunMode;
+    let selections: SelectedComponent[];
+    try {
+      mode = await ui.chooseMode(input.mode);
+      const view = createComponentSelectionView(
+        definitions,
+        { stack, cliRecommendations: recommendations, ...(catalog === undefined ? {} : { catalog }) },
+        mode === "manual",
       );
-    if (selectedIds.length === 0)
-      return this.finish(withAnalysis({ ...baseSummary(runId, "success", 0), warnings: catalogWarnings }, analysis), ui, render);
-
-    const selections: SelectedComponent[] = [];
-    for (const id of selectedIds) {
-      const definition = byId.get(id)!;
-      const decision = evaluateCompatibility(definition.compatibility, { stack, cliRecommendations: recommendations });
-      let override = false;
-      if (!decision.compatible && ui.confirmIncompatible !== undefined) override = await ui.confirmIncompatible(definition, decision);
-      if (decision.compatible || override) selections.push({ definition, compatibility: decision, incompatibleOverride: override });
-      else catalogWarnings.push(`Componente incompatible omitido: ${definition.name}`);
+      selections = await this.selectComponents(view, mode, ui, warnings);
+    } catch (cause) {
+      return this.finish(withAnalysis(interactionFailure(runId, cause), analysis), render);
     }
-    if (selections.length === 0)
-      return this.finish(withAnalysis({ ...baseSummary(runId, "success", 0), warnings: catalogWarnings }, analysis), ui, render);
+    const noChanges = () => this.finish(withAnalysis({ ...baseSummary(runId, "success", 0), warnings }, analysis), render);
+    if (selections.length === 0) return noChanges();
 
     const projection = await this.dependencies.projectionFactory(root, agents).project({
       root,
@@ -481,26 +336,15 @@ export class SessionOrchestrator implements SessionOrchestratorPort {
       ...(catalog === undefined ? {} : { catalog }),
     });
     if (!projection.ok)
-      return this.finish(withAnalysis(baseSummary(runId, "invalid-input", 2, [projection.error.message]), analysis), ui, render);
+      return this.finish(withAnalysis(baseSummary(runId, "invalid-input", 2, [projection.error.message]), analysis), render);
     // Projection warnings explain omitted components; they must reach the summary in every path, not
     // only when nothing at all was projected.
-    catalogWarnings.push(...projection.value.warnings.map((warning) => warning.message));
-    if (projection.value.components.length === 0)
-      return this.finish(
-        withAnalysis(
-          {
-            ...baseSummary(runId, "success", 0),
-            warnings: [...catalogWarnings],
-          },
-          analysis,
-        ),
-        ui,
-        render,
-      );
+    warnings.push(...projection.value.warnings.map((warning) => warning.message));
+    if (projection.value.components.length === 0) return noChanges();
     const built = await this.dependencies.planner.build({
       runId,
       root,
-      mode: modeResult.value,
+      mode,
       stack,
       components: projection.value.components.map((component) => component.component),
       fileChanges: projection.value.fileChanges,
@@ -509,55 +353,33 @@ export class SessionOrchestrator implements SessionOrchestratorPort {
       cliRecommendations: recommendations,
       now: this.clock.now(),
     });
-    if (!built.ok) return this.finish(withAnalysis(baseSummary(runId, "invalid-input", 2, [built.error.message]), analysis), ui, render);
+    if (!built.ok) return this.finish(withAnalysis(baseSummary(runId, "invalid-input", 2, [built.error.message]), analysis), render);
     render("info", "plan", "Plan de cambios preparado", {
       planHash: built.value.planHash,
       fileChanges: built.value.fileChanges,
       externalOperations: built.value.externalOperations,
     });
+    const declined = () =>
+      this.finish(
+        withAnalysis({ ...baseSummary(runId, "cancelled", 0), warnings: [...warnings, "Aplicación cancelada por el usuario"] }, analysis),
+        render,
+      );
     let decisions;
     try {
       decisions = await ui.reviewPlan(built.value);
     } catch (cause) {
-      return this.finish(
-        withAnalysis(
-          baseSummary(
-            runId,
-            isCancellation(cause) ? "cancelled" : "invalid-input",
-            isCancellation(cause) ? 0 : 2,
-            isCancellation(cause) ? [] : [messageOf(cause)],
-          ),
-          analysis,
-        ),
-        ui,
-        render,
-      );
+      return this.finish(withAnalysis(interactionFailure(runId, cause), analysis), render);
     }
     if (
       !decisions.globalApproved &&
       built.value.fileChanges.some((change) => change.conflict === "none" && (change.action === "create" || change.action === "modify")) &&
       built.value.externalOperations.length === 0
     )
-      return this.finish(
-        withAnalysis(
-          { ...baseSummary(runId, "cancelled", 0), warnings: [...catalogWarnings, "Aplicación cancelada por el usuario"] },
-          analysis,
-        ),
-        ui,
-        render,
-      );
+      return declined();
     const approved = this.dependencies.approvalPolicy.evaluate(built.value, decisions);
     if (!approved.ok) {
-      if (approved.error.code === "MISSING_APPROVAL" && !decisions.globalApproved)
-        return this.finish(
-          withAnalysis(
-            { ...baseSummary(runId, "cancelled", 0), warnings: [...catalogWarnings, "Aplicación cancelada por el usuario"] },
-            analysis,
-          ),
-          ui,
-          render,
-        );
-      return this.finish(withAnalysis(baseSummary(runId, "invalid-input", 2, [approved.error.message]), analysis), ui, render);
+      if (approved.error.code === "MISSING_APPROVAL" && !decisions.globalApproved) return declined();
+      return this.finish(withAnalysis(baseSummary(runId, "invalid-input", 2, [approved.error.message]), analysis), render);
     }
     const transaction = this.dependencies.transactionFactory(root, {
       plan: approved.value,
@@ -566,8 +388,8 @@ export class SessionOrchestrator implements SessionOrchestratorPort {
       ...(catalogGateway === undefined ? {} : { catalogGateway }),
     });
     const result = await transaction.apply(approved.value, new AbortController().signal);
-    const summary = this.transactionSummary(runId, result, analysis, catalogWarnings);
-    return this.finish(summary, ui, render);
+    const summary = createExecutionSummary(runId, result);
+    return this.finish(withAnalysis({ ...summary, warnings: [...warnings, ...summary.warnings] }, analysis), render);
   }
 
   /**
@@ -575,11 +397,7 @@ export class SessionOrchestrator implements SessionOrchestratorPort {
    * is asked. Only when the interaction cannot ask — an automated run — is the answer left undefined,
    * which preserves the existing footprint-detection fallback.
    */
-  private async resolveAgents(
-    root: import("../../domain/index.js").CanonicalPath,
-    input: SessionInput,
-    ui: UserInteraction,
-  ): Promise<readonly AgentId[] | undefined> {
+  private async resolveAgents(root: CanonicalPath, input: SessionInput, ui: UserInteraction): Promise<readonly AgentId[] | undefined> {
     const normalize = (values: readonly string[]): readonly AgentId[] => {
       const requested = new Set(values.map((value) => value.trim().toLowerCase()));
       return AGENT_IDS.filter((agent) => requested.has(agent));
@@ -595,17 +413,31 @@ export class SessionOrchestrator implements SessionOrchestratorPort {
     return normalize(chosen);
   }
 
-  private async chooseMode(
-    initial: string | undefined,
+  private async selectComponents(
+    view: ComponentSelectionView,
+    mode: RunMode,
     ui: UserInteraction,
-  ): Promise<{ ok: true; value: RunMode } | { ok: false; message: string }> {
-    if (initial !== undefined && !isRunMode(initial))
-      return { ok: false, message: "Modo inválido. Los únicos modos válidos son auto y manual" };
-    try {
-      return { ok: true, value: await ui.chooseMode(initial) };
-    } catch (cause) {
-      return { ok: false, message: messageOf(cause) };
+    warnings: string[],
+  ): Promise<SelectedComponent[]> {
+    if (mode !== "manual" || view.components.length === 0)
+      return view.components.map(({ definition, compatibility }) => ({ definition, compatibility, incompatibleOverride: false }));
+
+    const ids = await ui.selectComponents(view, mode);
+    const byId = new Map(view.components.map((candidate) => [candidate.definition.id, candidate]));
+    const selected = ids.map((id) => {
+      const candidate = byId.get(id);
+      if (!candidate) throw new Error("La selección contiene un componente desconocido");
+      return candidate;
+    });
+    const selections: SelectedComponent[] = [];
+    for (const { definition, compatibility } of selected) {
+      if (!compatibility.compatible && !(await ui.confirmIncompatible?.(definition, compatibility))) {
+        warnings.push(`Componente incompatible omitido: ${definition.name}`);
+        continue;
+      }
+      selections.push({ definition, compatibility, incompatibleOverride: !compatibility.compatible });
     }
+    return selections;
   }
 
   private async confirmStack(analysis: StackAnalysis, ui: UserInteraction): Promise<ConfirmedStack> {
@@ -620,8 +452,69 @@ export class SessionOrchestrator implements SessionOrchestratorPort {
     return ui.resolveStack(analysis.conflicts);
   }
 
-  private async confirmRecovery(ui: UserInteraction, journal: RecoveryJournal): Promise<boolean> {
-    return ui.confirmRecovery === undefined ? true : ui.confirmRecovery(journal);
+  private async loadCatalog(root: CanonicalPath, ui: UserInteraction, render: Render) {
+    const catalogGateway = this.dependencies.catalogFactory?.(root);
+    const warnings: string[] = [];
+    let catalog: CatalogSnapshot | undefined;
+    if (!catalogGateway) return { catalog, catalogGateway, warnings };
+
+    const command = ["npx", "--yes", "autoskills"] as const;
+    if (!(await ui.confirmExternal?.(command, AUTOSKILLS_HANDOFF_NOTICE))) {
+      warnings.push("Ejecución de autoskills cancelada");
+    } else if (!catalogGateway.runInteractive) {
+      const listed = await catalogGateway.list();
+      if (listed.ok) catalog = listed.value;
+      else warnings.push(listed.error.message);
+    } else {
+      ui.pauseForExternalProcess?.();
+      try {
+        const completed = await catalogGateway.runInteractive();
+        if (completed.ok) render("info", "catalog", "Autoskills finalizó; continuando con la configuración del proyecto");
+        else {
+          const { message, cause } = completed.error;
+          warnings.push(cause === undefined ? message : `${message}: ${cause}`);
+        }
+      } finally {
+        ui.resumeAfterExternalProcess?.();
+      }
+    }
+    return { catalog, catalogGateway, warnings };
+  }
+
+  private async checkRecovery(
+    root: CanonicalPath,
+    runId: RunId,
+    requested: boolean,
+    ui: UserInteraction,
+    render: Render,
+  ): Promise<ExecutionSummary | undefined> {
+    const lookup = await this.dependencies.recoveryFactory?.(root).find(root);
+    if (!lookup || lookup.kind === "none")
+      return requested
+        ? baseSummary(runId, "invalid-input", 2, ["No hay una transacción recuperable para la ruta seleccionada"])
+        : undefined;
+
+    if (lookup.kind === "corrupt") {
+      render("error", "transaction", "Journal de transacción ilegible; se requiere revisión manual", { path: lookup.path });
+      return {
+        ...baseSummary(runId, "incomplete", 3, [
+          `El journal de transacción no pudo leerse (${lookup.detail}); revisa el estado del proyecto manualmente`,
+        ]),
+        manualReviewPaths: [lookup.path as never],
+      };
+    }
+
+    const { journal } = lookup;
+    if (!requested && ui.confirmRecovery && !(await ui.confirmRecovery(journal)))
+      return {
+        ...baseSummary(runId, "cancelled", 0),
+        warnings: [
+          `Hay una transacción incompleta pendiente (${journal.runId}); vuelve a ejecutar con --recover para restaurar el estado previo`,
+        ],
+      };
+
+    const recovery = await this.dependencies.transactionFactory(root).recover(journal);
+    return this.recoverySummary(runId, recovery);
   }
 
   private recoverySummary(runId: RunId, recovery: RecoveryResult): ExecutionSummary {
@@ -638,48 +531,7 @@ export class SessionOrchestrator implements SessionOrchestratorPort {
     };
   }
 
-  private transactionSummary(
-    runId: RunId,
-    result: TransactionResult,
-    analysis: StackAnalysis,
-    warnings: readonly string[],
-  ): ExecutionSummary {
-    const status: ExecutionSummary["status"] =
-      result.status === "committed"
-        ? "success"
-        : result.status === "rolled-back"
-          ? result.exitCode === 0
-            ? "cancelled"
-            : "failed-recovered"
-          : "incomplete";
-    return {
-      runId,
-      status,
-      exitCode: result.exitCode,
-      applied: [...result.applied],
-      skipped: [...result.skipped],
-      warnings: [...warnings, ...result.warnings],
-      errors: [...result.errors],
-      manualReviewPaths: [...result.manualReviewPaths],
-      analysis: {
-        analyzedFileCount: analysis.analyzedFileCount,
-        elapsedMs: analysis.elapsedMs,
-        peakRssBytes: 0,
-        withinProfile: analysis.withinPerformanceProfile,
-      },
-    };
-  }
-
-  private finish(
-    summary: ExecutionSummary,
-    ui: UserInteraction,
-    render: (
-      level: RedactedEvent["level"],
-      category: RedactedEvent["category"],
-      message: string,
-      context?: Record<string, unknown>,
-    ) => void,
-  ): ExecutionSummary {
+  private finish(summary: ExecutionSummary, render: Render): ExecutionSummary {
     const safeSummary = this.redactor.redact(summary) as ExecutionSummary;
     render(safeSummary.exitCode === 0 ? "info" : "error", "session", `Estado: ${safeSummary.status}`, {
       status: safeSummary.status,

@@ -161,6 +161,15 @@ describe("CLI task 8", () => {
     expect(rendered).toEqual(["project", "stack", "plan", "session"]);
   });
 
+  it("treats interruption during mode selection as cancellation", async () => {
+    const ui = baseUi([]);
+    ui.chooseMode = async () => {
+      throw new DOMException("Interrupted", "AbortError");
+    };
+    const summary = await makeOrchestrator().run({ targetPath: String(root), verbose: false, recover: false }, ui);
+    expect(summary).toMatchObject({ status: "cancelled", exitCode: 0, applied: [] });
+  });
+
   it("handles unknown and incompatible selections without applying changes", async () => {
     const unknown = await makeOrchestrator().run(
       { targetPath: String(root), mode: "manual", verbose: false, recover: false },
@@ -180,6 +189,15 @@ describe("CLI task 8", () => {
     );
     expect(omitted.status).toBe("success");
     expect(omitted.applied).toEqual([]);
+
+    ui.confirmIncompatible = async () => {
+      throw new DOMException("Interrupted", "AbortError");
+    };
+    const cancelled = await makeOrchestrator({ componentDefinitions: [incompatible] }).run(
+      { targetPath: String(root), mode: "manual", verbose: false, recover: false },
+      ui,
+    );
+    expect(cancelled).toMatchObject({ status: "cancelled", exitCode: 0, applied: [] });
   });
 
   it("handles catalog authorization/listing failures and invalid project analysis", async () => {
