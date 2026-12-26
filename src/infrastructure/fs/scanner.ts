@@ -24,6 +24,7 @@ export const DEFAULT_EXCLUDED_DIRECTORIES: readonly string[] = [
   "build",
   "out",
   ".next",
+  ".terraform",
   "coverage",
   ".nyc_output",
 ];

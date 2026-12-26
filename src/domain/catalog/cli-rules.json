@@ -1,0 +1,50 @@
+[
+  {
+    "cli": "gh",
+    "ids": ["github", "github-actions", "githubactions"],
+    "explanation": "Use gh to inspect repositories, pull requests, issues, and GitHub Actions from the project workflow.",
+    "instructions": [
+      "Consult the official gh installation and authentication documentation.",
+      "Install or authenticate gh separately only when you explicitly choose to; auto-ai-setup does not execute it."
+    ]
+  },
+  {
+    "cli": "supabase",
+    "ids": ["supabase"],
+    "explanation": "Use the Supabase CLI to manage the project's local Supabase configuration and linked database workflow.",
+    "instructions": [
+      "Consult the official Supabase CLI installation and project documentation.",
+      "Run Supabase commands separately after reviewing this plan; auto-ai-setup does not execute them."
+    ]
+  },
+  {
+    "cli": "vercel",
+    "ids": ["vercel"],
+    "explanation": "Use the Vercel CLI to inspect, configure, and deploy the project's Vercel application when desired.",
+    "instructions": [
+      "Consult the official Vercel CLI installation and deployment documentation.",
+      "Install or run Vercel separately after explicit user action; auto-ai-setup does not execute it."
+    ]
+  },
+  {
+    "cli": "playwright",
+    "ids": ["playwright"],
+    "explanation": "Use Playwright's CLI to manage browser binaries and run the project's browser-test workflow.",
+    "instructions": [
+      "Consult the official Playwright CLI and browser-installation documentation.",
+      "Install browsers or run Playwright separately; auto-ai-setup does not execute the recommended CLI."
+    ]
+  },
+  {
+    "cli": "docker",
+    "ids": ["docker", "docker-compose"],
+    "explanation": "Review the detected docker configuration before making changes.",
+    "instructions": ["Consult https://docs.docker.com/ for documentation. No commands are executed."]
+  },
+  {
+    "cli": "terraform",
+    "ids": ["terraform"],
+    "explanation": "Review the detected terraform configuration before making changes.",
+    "instructions": ["Consult https://developer.hashicorp.com/terraform for documentation. No commands are executed."]
+  }
+]

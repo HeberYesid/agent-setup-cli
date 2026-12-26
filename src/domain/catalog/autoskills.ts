@@ -54,7 +54,7 @@ const safeRelative = (value: unknown): value is string =>
 const validRevision = (value: unknown): value is string => typeof value === "string" && revisionPattern.test(value);
 const validSha = (value: unknown): value is Sha256 => typeof value === "string" && asSha256(value).ok;
 
-const validCompatibility = (value: unknown): value is CompatibilityExpression => {
+export const validCompatibility = (value: unknown): value is CompatibilityExpression => {
   if (!isRecord(value) || typeof value.op !== "string") return false;
   switch (value.op) {
     case "always":

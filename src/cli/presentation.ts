@@ -366,6 +366,7 @@ export const formatComponentCatalog = (
       lines.push(
         ...wrapText(oneLine(component.definition.description), Math.max(24, width - 9)).map((line) => `         ${style.dim(line)}`),
       );
+      if (component.assessment) lines.push("         " + String(component.assessment.score) + "/100 ? " + component.assessment.reason);
       if (component.origin !== undefined) lines.push(`         ${style.dim(label("origen"))}${component.origin}`);
       if (component.compatibility.evidenceRefs.length > 0)
         lines.push(`         ${style.dim(label("evidencia"))}${component.compatibility.evidenceRefs.join(", ")}`);

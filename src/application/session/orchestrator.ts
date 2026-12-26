@@ -317,9 +317,12 @@ export class SessionOrchestrator implements SessionOrchestratorPort {
       mode = await ui.chooseMode(input.mode);
       const view = createComponentSelectionView(
         definitions,
-        { stack, cliRecommendations: recommendations, ...(catalog === undefined ? {} : { catalog }) },
+        { stack, ...(agents ? { agents } : {}), cliRecommendations: recommendations, ...(catalog === undefined ? {} : { catalog }) },
         mode === "manual",
       );
+      if (input.verbose)
+        for (const { definition, assessment } of view.components)
+          if (assessment) render("info", "catalog", definition.id + " ? " + String(assessment.score) + "/100 ? " + assessment.reason);
       selections = await this.selectComponents(view, mode, ui, warnings);
     } catch (cause) {
       return this.finish(withAnalysis(interactionFailure(runId, cause), analysis), render);

@@ -22,6 +22,50 @@ afterEach(async () => {
 });
 
 describe("bounded project scanning", () => {
+  it("derives infrastructure, workflow, API, and migration claims from project files", async () => {
+    const root = await mkdtemp(join(tmpdir(), "auto-ai-setup-capabilities-"));
+    roots.push(root);
+    const sources = {
+      "docker/app.Dockerfile": "# syntax=docker/dockerfile:1\nFROM node:22",
+      "compose.yaml": "services:\n  app:\n    build: .",
+      ".github/workflows/ci.yml": "on: push\njobs:\n  test:\n    steps:\n      - run: |\n          npm ci\n          npm test",
+      "infra/main.tf": '# Infraestructura\nresource "aws_s3_bucket" "assets" {}',
+      "api/openapi.json": '{"openapi":"3.1.0","info":{"title":"Test","version":"1.0.0"},"paths":{}}',
+      "prisma/migrations/202612260001_init/migration.sql": "-- Initial schema\nCREATE TABLE users (id integer);",
+      ".terraform/modules/vendor.tf": 'resource "aws_s3_bucket" "ignored" {}',
+      "notes/Dockerfile": "# FROM node:22",
+      "notes/openapi.yml": "info: {}\nversion: 3.1.0",
+      "notes/no.github/workflows/ci.yml": "on: push\njobs: {}",
+      "notes/.github/workflows/templates/example.yml": "on: push\njobs: {}",
+      "notes/compose.yml": "# services: {}",
+      "notes/example.tf": '/* resource "aws_s3_bucket" "comment" {} */',
+      "notes/migrations/queries.sql": "SELECT 1;",
+      "notes/create.sql": "CREATE TABLE unrelated (id integer);",
+    };
+    await Promise.all(
+      Object.entries(sources).map(async ([path, contents]) => {
+        const segments = path.split("/");
+        await mkdir(join(root, ...segments.slice(0, -1)), { recursive: true });
+        await writeFile(join(root, path), contents);
+      }),
+    );
+    const canonical = asCanonicalPath(root);
+    if (!canonical.ok) throw new Error("Invalid fixture path");
+    const { claims, scan } = await analyzeFixture(canonical.value);
+    expect(scan.summary.skippedDirectories).toContain(".terraform");
+    expect(claims.map(({ id, evidence }) => [id, evidence.path, evidence.location])).toEqual(
+      expect.arrayContaining([
+        ["tool.docker", "docker/app.Dockerfile", "2:1"],
+        ["tool.docker-compose", "compose.yaml", "1:1"],
+        ["tool.github-actions", ".github/workflows/ci.yml", "2:1"],
+        ["tool.terraform", "infra/main.tf", "2:1"],
+        ["tool.openapi", "api/openapi.json", "1:1"],
+        ["tool.sql-migrations", "prisma/migrations/202612260001_init/migration.sql", "2:1"],
+      ]),
+    );
+    expect(claims).toHaveLength(6);
+  });
+
   it("excludes dependency/build directories and does not follow symlinks", async () => {
     const root = await mkdtemp(join(tmpdir(), "auto-ai-setup-scan-"));
     roots.push(root);

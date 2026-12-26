@@ -1,0 +1,178 @@
+{
+  "schemaVersion": 1,
+  "revoked": ["mcp.workspace-filesystem", "mcp.prisma", "mcp.mongodb", "mcp.stripe", "mcp.aws-documentation"],
+  "entries": {
+    "mcp.workspace-filesystem": {
+      "status": "restricted",
+      "sha256": "abd0401bac366c3ec2960fb46752976fcef723d20a16dbd7250f1276f53639ab"
+    },
+    "mcp.context7": {
+      "status": "restricted",
+      "sha256": "083f5931e0044b163281e3098e1659b51114f8bf0a33e38e20eed4415f5f6cdb"
+    },
+    "mcp.github": {
+      "status": "restricted",
+      "sha256": "64725207488fcf35ae50844493c7305eb2dc307c7bd81568458be1f548889b62"
+    },
+    "mcp.sentry": {
+      "status": "restricted",
+      "sha256": "cc4a54fd521c87c42c8faba48c33f0190198c0a18f401327d0fee222b099d03a"
+    },
+    "mcp.cloudflare": {
+      "status": "restricted",
+      "sha256": "cda35eb1b29ba96f5c3d057f24a5556727e317ba2e7edca42ac0194690ac254d"
+    },
+    "mcp.playwright": {
+      "status": "restricted",
+      "sha256": "120159a14a808bea7a062dfebe30f59d63ad93e8a83b7283c3c2c860c74c414d"
+    },
+    "mcp.chrome-devtools": {
+      "status": "restricted",
+      "sha256": "6076e08a005cd135f5037e3f4ae2a3e6ea36fa21376c32c1d753296ac995c822"
+    },
+    "mcp.supabase": {
+      "status": "restricted",
+      "sha256": "7fc6443074ffe6eaa1e3faba2eee08f6b1d1809d3d1f884e559da6086f44bb5e"
+    },
+    "mcp.prisma": {
+      "status": "restricted",
+      "sha256": "1833cb8c966668ce8a1990307a6f5bb92effb189ab7900248f35329179b439cb"
+    },
+    "mcp.mongodb": {
+      "status": "restricted",
+      "sha256": "784af5c52dbf96d6f7d179db4499be154187ffd933a3ddb6cc5ebcbbd013b0ca"
+    },
+    "mcp.stripe": {
+      "status": "restricted",
+      "sha256": "87f5913aa22c00891fc28a3ec186af130ac827b500c85cadeb268f1e3e535fc2"
+    },
+    "mcp.aws-documentation": {
+      "status": "restricted",
+      "sha256": "2fe0d2c6353ed96fce6ce8f66cd0061fd8f1a8841554b11ce2c278752cfd5f7c"
+    },
+    "rule.agents-md-base": {
+      "status": "verified",
+      "sha256": "dee529bd6a1f0c34ef621ec9749be77222a82f1f8a06c0a33c1c2e4c251d3a3c"
+    },
+    "rule.package-manager.pnpm": {
+      "status": "verified",
+      "sha256": "6ea20bd27770b8e770bbe49b7fdbe248f3ef90565f19f24ae6297f498919d2fe"
+    },
+    "rule.package-manager.npm": {
+      "status": "verified",
+      "sha256": "f67d999b87c7b4aec8c02a7c2d87fab63c805537ea5cacd67016779bea33f14e"
+    },
+    "rule.package-manager.bun": {
+      "status": "verified",
+      "sha256": "fbd2c58a3c902eb3ec73641ae9d0c6eb25966d3e658babb77387d0c4861b0511"
+    },
+    "rule.testing.vitest": {
+      "status": "verified",
+      "sha256": "fdfaad46466dc3859c9c1648be3add6731b2f2ace3b7af2079c727edc6526b70"
+    },
+    "rule.testing.jest": {
+      "status": "verified",
+      "sha256": "4cbcc5e5985490b9c57dc89e99089ef0e5b68e8a15c7de796fbbed668a7ace5e"
+    },
+    "rule.commit-conventions": {
+      "status": "verified",
+      "sha256": "10762f1866113c13186dfc93a8748f63f5f153cf905d3f9d3901f6d4ca7e0054"
+    },
+    "rule.project-safety": {
+      "status": "verified",
+      "sha256": "6597c04810e79b43693375e81dffe2951b365e60a475191c9a61438a29126c1e"
+    },
+    "rule.framework.next": {
+      "status": "verified",
+      "sha256": "82a2d1dda96bd4934e92cd68618cb32d5e4c9be7fbfc6fca08430ae5a2cd7bbf"
+    },
+    "command.review-project": {
+      "status": "verified",
+      "sha256": "00a55229d6eddf3ed22d4ed19dc2634158939ab94c0bdadfa4d6fd7b62e4655c"
+    },
+    "command.explain-architecture": {
+      "status": "verified",
+      "sha256": "9d5ef4ce589b5f73dfe4ddfe3a2e59ebc6c5ac65b430b98e7b8b36fce5ccfa35"
+    },
+    "command.review-diff": {
+      "status": "verified",
+      "sha256": "910d384962d129ce7ad6d0bcb1b1432546247599534cd2717d6d079709acca2a"
+    },
+    "command.write-tests": {
+      "status": "verified",
+      "sha256": "ef145b54e5b0623f122468e629296cd2165d051d50f3a2356c98638eceab6057"
+    },
+    "command.fix-checks": {
+      "status": "verified",
+      "sha256": "d0769fb4e4fe36de7a493f0ecbc28e392a3338a30189baa5889b673bdb6ce290"
+    },
+    "command.update-agents-md": {
+      "status": "verified",
+      "sha256": "a736967b0fe1d79fb47d7791e0726d6eb6ffe4438e3102b5e7f114ddaa65933a"
+    },
+    "hook.guard-secret-files": {
+      "status": "restricted",
+      "sha256": "f5c28647cda593bd515b6853beb3d82bd01dc2bfb607c27166487cc4b4e6829e"
+    },
+    "hook.guard-lockfile": {
+      "status": "restricted",
+      "sha256": "63a233a2e6c1d0c9bf0b54b4e5dcab430e4161a4cf828e387138b72faeac831d"
+    },
+    "hook.format-on-save": {
+      "status": "restricted",
+      "sha256": "9d79701d4c1e7664b5c5023f9975fe77e631127ec1ad889b0a275b9e93ac1524"
+    },
+    "hook.typecheck-on-save": {
+      "status": "restricted",
+      "sha256": "a82a94c1b7e9056130449d836564e32057bad64b121fb20f24a5e02ab8771cf7"
+    },
+    "hook.test-on-change": {
+      "status": "restricted",
+      "sha256": "65ff3c91bc7acb82156cd5da10b71cfcf318098a6f8166979baaac947a480139"
+    },
+    "cli.gh": {
+      "status": "verified",
+      "sha256": "5c229fdfc7a49056c6726eb8d75007b62594fca8b1b243e33daee8820aeffea7"
+    },
+    "cli.supabase": {
+      "status": "verified",
+      "sha256": "ee8a3e494962ff5f14052a7bd87ed75ba9765250bb97fc98a6e3482b00269c51"
+    },
+    "cli.vercel": {
+      "status": "verified",
+      "sha256": "52cb73777a95daa8940b67fd599096ba791f0c28a6eed718c470789c6040f3e3"
+    },
+    "cli.playwright": {
+      "status": "verified",
+      "sha256": "e13f70e549a8fde1ebe9e9ff1e2b28deb3055dd5a1788cf576470d46a6761069"
+    },
+    "cli.docker": {
+      "status": "verified",
+      "sha256": "c2dc1474bf0aa8a5a5899083b68e05cccb1f65ca99f3e25896b2acac336606a7"
+    },
+    "cli.terraform": {
+      "status": "verified",
+      "sha256": "1bd3033f91c1c29c2b4b4247671ecd49f31dc9a49e60671972fe58220e2798c5"
+    },
+    "rule.infrastructure.docker": {
+      "status": "verified",
+      "sha256": "f28b4606a7c076d65fd0c7f01027b168a0c2c8ef9ec2ad726ea2fb4320827345"
+    },
+    "rule.ci.github-actions": {
+      "status": "verified",
+      "sha256": "0fb3629b5c4b4c3217f4965d251dc64b396837ada5695f4cf0ecb1ea854a848e"
+    },
+    "rule.infrastructure.terraform": {
+      "status": "verified",
+      "sha256": "68d26415d9ad060f3c0cbca29f3f2c69f8e0c88ff403da2724aa880e4bd30dc5"
+    },
+    "rule.api.openapi": {
+      "status": "verified",
+      "sha256": "449cf11715474399e20f0a64766da739179a7eed40d4e79557583509511d7305"
+    },
+    "rule.database.migrations": {
+      "status": "verified",
+      "sha256": "ae540328e3375174bd8b3be66ecdb3c84b1d2a82422c1ea8166176cdb615f259"
+    }
+  }
+}
