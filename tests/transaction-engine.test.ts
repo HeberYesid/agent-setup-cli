@@ -77,6 +77,22 @@ describe("PersistentTransactionEngine", () => {
     expect(createExecutionSummary(secondPlan.runId, second).status).toBe("success");
   });
 
+  it("reports equivalent files without rereading them after releasing the lock", async () => {
+    const destination = safe(".kiro/prompts/demo.md");
+    class LockedReads extends FakeFileSystem {
+      override async read(path: typeof destination) {
+        if (path === destination && !(await this.exists(safe(".auto-ai-setup/transactions/active"))))
+          throw new Error("Read after lock release");
+        return super.read(path);
+      }
+    }
+    const fileSystem = new LockedReads();
+    fileSystem.seed(destination, "same");
+    const engine = new PersistentTransactionEngine({ fileSystem });
+    const result = await engine.apply(planFor("same", "create"), new AbortController().signal);
+    expect(result).toMatchObject({ status: "committed", applied: [], skipped: ["file:demo"] });
+  });
+
   it("restores a modified destination when the approved commit fails", async () => {
     const fileSystem = new FakeFileSystem();
     fileSystem.seed(".kiro/prompts/demo.md", "old");

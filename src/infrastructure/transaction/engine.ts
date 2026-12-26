@@ -65,6 +65,14 @@ const journalPath = (runId: RunId): SafeProjectPath => `${TRANSACTION_ROOT}/${ru
 const backupPath = (runId: RunId, index: number): SafeProjectPath =>
   `${TRANSACTION_ROOT}/${runId}/backups/${String(index).padStart(6, "0")}.bak` as SafeProjectPath;
 
+// A successful commit has a receipt for every applied operation. Do not
+// inspect destinations again after releasing the project lock.
+const skippedOperations = (plan: ApprovedPlan, applied: readonly string[]): string[] => {
+  const remaining = new Set([...plan.fileChanges, ...plan.externalOperations].map((operation) => operation.id));
+  for (const id of applied) remaining.delete(id);
+  return [...remaining].sort();
+};
+
 export class PersistentTransactionEngine implements TransactionEngine {
   private static readonly heldLocks = new Set<string>();
   private readonly fileSystem: AtomicFileSystemPort;
@@ -148,11 +156,12 @@ export class PersistentTransactionEngine implements TransactionEngine {
       await this.saveJournal(journal);
       await this.discardTerminalJournal(journal);
       await this.releaseLock(plan.runId);
+      const applied = receipts.map((receipt) => receipt.operationId);
       return {
         status: "committed",
         exitCode: 0,
-        applied: receipts.map((receipt) => receipt.operationId),
-        skipped: await this.computeSkipped(plan, receipts, snapshots),
+        applied,
+        skipped: skippedOperations(plan, applied),
         warnings: [],
         errors: [],
         manualReviewPaths: [],
@@ -596,37 +605,6 @@ export class PersistentTransactionEngine implements TransactionEngine {
     } catch (cause) {
       return err(failure(`Durable write failed for ${path}: ${textError(cause)}`, "WRITE_FAILED"));
     }
-  }
-
-  private async computeSkipped(plan: ApprovedPlan, receipts: readonly CommitReceipt[], snapshots: readonly Snapshot[]): Promise<string[]> {
-    const skipped = new Set<string>();
-    const applied = new Set(receipts.map((receipt) => receipt.operationId));
-    for (const change of plan.fileChanges) {
-      if (!plan.approvedFileChangeIds.includes(change.id) || change.action === "preserve" || change.action === "skip")
-        skipped.add(change.id);
-      else if (
-        !applied.has(change.id) &&
-        change.afterDigest !== undefined &&
-        (await this.fileSystem.exists(change.destination)) &&
-        digest(await this.fileSystem.read(change.destination)) === change.afterDigest
-      )
-        skipped.add(change.id);
-    }
-    for (const operation of plan.externalOperations) {
-      if (
-        !plan.approvedExternalOperationIds.includes(operation.id) ||
-        (!applied.has(operation.id) && (await this.externalEquivalent(operation)))
-      )
-        skipped.add(operation.id);
-    }
-    for (const snapshot of snapshots)
-      if (
-        !applied.has(snapshot.entry.operationId) &&
-        snapshot.entry.prior.existed &&
-        snapshot.entry.prior.digest === snapshot.entry.desiredDigest
-      )
-        skipped.add(snapshot.entry.operationId);
-    return [...skipped].sort();
   }
 
   private incomplete(error: string): TransactionResult {
