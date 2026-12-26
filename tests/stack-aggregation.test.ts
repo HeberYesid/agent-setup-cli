@@ -69,7 +69,7 @@ describe("stack aggregation and views", () => {
     const registry = new DefaultStackDetectorRegistry();
     const claims = registry.find(path.value).flatMap((detector) => detector.detect(parsed.value));
     const analysis = aggregateDetections(claims, { analyzedFileCount: 1, analyzedBytes: 64, elapsedMs: 3 });
-    expect(analysis.items.map((item) => item.id)).toEqual(["javascript", "typescript", "framework.react", "tool.vitest"]);
+    expect(analysis.items.map((item) => item.id)).toEqual(["javascript", "framework.react", "tool.vitest"]);
     expect(analysis.items.every((item) => item.evidence.length > 0)).toBe(true);
     expect(analysis.withinPerformanceProfile).toBe(true);
   });

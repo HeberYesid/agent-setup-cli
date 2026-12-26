@@ -32,6 +32,7 @@ export const confirmStack = async (analysis: StackAnalysis, ui: UserInteraction)
 };
 
 export interface PlanningContext {
+  readonly explain?: (message: string) => void;
   readonly root: CanonicalPath;
   readonly runId: RunId;
   readonly input: SessionInput;
@@ -65,9 +66,18 @@ export const prepareSessionPlan = async (context: PlanningContext, dependencies:
   const agentAvailability = await projectionService.agentAvailability(definitions);
   const view = createComponentSelectionView(
     definitions.filter(({ id }) => !excluded.has(id)),
-    { stack, agentAvailability, cliRecommendations: recommendations, ...(catalog === undefined ? {} : { catalog }) },
+    {
+      stack,
+      agentAvailability,
+      ...(agents ? { agents } : {}),
+      cliRecommendations: recommendations,
+      ...(catalog === undefined ? {} : { catalog }),
+    },
     mode === "manual" || requested !== undefined,
   );
+  if (input.verbose)
+    for (const { definition, assessment } of view.components)
+      if (assessment) context.explain?.(definition.id + " - " + String(assessment.score) + "/100 - " + assessment.reason);
   const supported = requested?.filter((id) => {
     if (agentAvailability.get(id)?.length !== 0) return true;
     warnings.push(`No selected agent supports ${id}`);

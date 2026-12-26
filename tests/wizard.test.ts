@@ -47,7 +47,7 @@ it("keeps selected items across groups and filters, with scrollable details", as
   const { ui, frames } = setup("space", "d", "down", "up", "d", "tab", "f", "space", "return");
   expect(await ui.selectComponents(view)).toEqual(view.components.slice(0, 2).map((x) => x.definition.id));
   expect(frames.some((s) => s.includes("D Back"))).toBe(true);
-  expect(frames.some((s) => s.includes("! Workspace"))).toBe(true);
+  expect(frames.some((s) => s.includes("! " + view.components[0]!.definition.name.split(" ")[0]!))).toBe(true);
 });
 it("does not start external work on Enter", async () => {
   const { ui, frames } = setup("return");

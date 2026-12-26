@@ -368,6 +368,7 @@ export const formatComponentCatalog = (
       );
       if (component.availableAgents !== undefined)
         lines.push(...field("         ", "agentes", component.availableAgents.join(", ") || "ninguno", options, style));
+      if (component.assessment) lines.push("         " + String(component.assessment.score) + "/100 - " + component.assessment.reason);
       if (component.origin !== undefined) lines.push(`         ${style.dim(label("origen"))}${component.origin}`);
       if (component.compatibility.evidenceRefs.length > 0)
         lines.push(`         ${style.dim(label("evidencia"))}${component.compatibility.evidenceRefs.join(", ")}`);

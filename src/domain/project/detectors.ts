@@ -100,6 +100,7 @@ const languageDetector = (
   detect: (file) => {
     if (!valid(file)) return [];
     const path = file.path.toLowerCase();
+    if (id === "typescript" && path.split("/").pop() === "package.json" && !hasDependency(json(file) ?? {}, ["typescript"])) return [];
     const extension = path.includes(".") ? `.${path.split(".").pop() ?? ""}` : "";
     if (!extensions.includes(extension) && !files.some((entry) => entry.pattern === path.split("/").pop())) return [];
     return [
@@ -156,7 +157,11 @@ const detectors: readonly StackDetector[] = [
     "typescript",
     "TypeScript",
     [".ts", ".tsx", ".mts", ".cts"],
-    [...sourcePatterns([".ts", ".tsx", ".mts", ".cts"]), ...packageFiles, { pattern: "tsconfig.json", format: "json" }],
+    [
+      ...sourcePatterns([".ts", ".tsx", ".mts", ".cts"]),
+      { pattern: "package.json", format: "json" },
+      { pattern: "tsconfig.json", format: "json" },
+    ],
   ),
   languageDetector("python", "Python", [".py"], [...sourcePatterns([".py"]), ...pythonFiles]),
   languageDetector("ruby", "Ruby", [".rb"], [...sourcePatterns([".rb"]), ...rubyFiles]),
@@ -197,25 +202,147 @@ const detectors: readonly StackDetector[] = [
   packageDependencyDetector("tool.stripe", "Stripe", ["stripe", "@stripe/stripe-js"], "tool"),
   packageDependencyDetector("tool.aws", "AWS", ["aws-cdk-lib", "aws-cdk", "@aws-sdk/client-s3", "serverless"], "tool"),
   textDetector("tool.aws.python", "AWS", ["boto3", "aws-cdk-lib"], "tool", pythonFiles),
-  textDetector("tool.github-actions", "GitHub Actions", ["name:", "on:"], "tool", [
-    { pattern: "**/.github/workflows/*.yml", format: "yaml" },
-    { pattern: "**/.github/workflows/*.yaml", format: "yaml" },
-  ]),
+];
+
+const contentDetector = (
+  id: string,
+  displayName: string,
+  acceptedFiles: readonly FilePattern[],
+  recognizedValue: string,
+  recognize: (file: ParsedEvidence) => number | undefined,
+): StackDetector => ({
+  id,
+  acceptedFiles,
+  detect: (file) => {
+    if (!valid(file) || !acceptedFiles.some((pattern) => file.format === pattern.format && matches(file.path, pattern))) return [];
+    const line = recognize(file);
+    return line === undefined ? [] : [claim("tool", id, displayName, "explicit", file, recognizedValue, id, `${line}:1`)];
+  },
+});
+
+const matchingLine = (source: string, pattern: RegExp): number | undefined => {
+  const index = source.split(/\r?\n/u).findIndex((line) => pattern.test(line));
+  return index === -1 ? undefined : index + 1;
+};
+
+const withoutBlockComments = (source: string): string =>
+  source.replace(/\/\*[\s\S]*?\*\//gu, (comment) => comment.replace(/[^\r\n]/gu, " "));
+
+const capabilityDetectors: readonly StackDetector[] = [
+  contentDetector(
+    "tool.github-actions",
+    "GitHub Actions",
+    [
+      { pattern: "**/.github/workflows/*.yml", format: "yaml" },
+      { pattern: "**/.github/workflows/*.yaml", format: "yaml" },
+    ],
+    "on+jobs",
+    (file) => {
+      const source = text(file);
+      return matchingLine(source, /^(?:on|"on"|'on')\s*:/u) === undefined
+        ? undefined
+        : matchingLine(source, /^(?:jobs|"jobs"|'jobs')\s*:/u);
+    },
+  ),
+  contentDetector(
+    "tool.docker",
+    "Docker",
+    [
+      { pattern: "dockerfile", format: "text" },
+      { pattern: "dockerfile.*", format: "text" },
+      { pattern: "*.dockerfile", format: "text" },
+    ],
+    "FROM",
+    (file) => matchingLine(text(file), /^\s*FROM\s+(?:--platform=\S+\s+)?[^#\s]+/iu),
+  ),
+  contentDetector(
+    "tool.docker-compose",
+    "Docker Compose",
+    ["compose.yml", "compose.yaml", "docker-compose.yml", "docker-compose.yaml"].map((pattern) => ({ pattern, format: "yaml" })),
+    "services",
+    (file) => matchingLine(text(file), /^(?:services|"services"|'services')\s*:/u),
+  ),
+  contentDetector(
+    "tool.terraform",
+    "Terraform",
+    [
+      { pattern: "*.tf", format: "text" },
+      { pattern: "*.tf.json", format: "json" },
+    ],
+    "terraform-block",
+    (file) => {
+      if (file.format === "json") {
+        const document = json(file);
+        return document !== undefined &&
+          Object.keys(document).some(
+            (key) =>
+              ["terraform", "provider", "resource", "data", "module", "variable", "output", "locals"].includes(key) &&
+              objectField(document[key]) !== undefined,
+          )
+          ? 1
+          : undefined;
+      }
+      return matchingLine(
+        withoutBlockComments(text(file)),
+        /^\s*(?:(?:terraform|locals)\s*|(?:provider|module|variable|output)\s+"[^"]+"\s*|(?:resource|data)\s+"[^"]+"\s+"[^"]+"\s*)\{/u,
+      );
+    },
+  ),
+  contentDetector(
+    "tool.openapi",
+    "OpenAPI",
+    [
+      ...["openapi.yml", "openapi.yaml", "swagger.yml", "swagger.yaml"].map((pattern): FilePattern => ({ pattern, format: "yaml" })),
+      { pattern: "openapi.json", format: "json" },
+      { pattern: "swagger.json", format: "json" },
+    ],
+    "api-contract",
+    (file) => {
+      if (file.format === "json") {
+        const document = json(file);
+        const version = document?.openapi;
+        return objectField(document?.info) !== undefined &&
+          ((typeof version === "string" && /^3\.\d+\.\d+$/u.test(version)) || document?.swagger === "2.0")
+          ? 1
+          : undefined;
+      }
+      const source = text(file);
+      return matchingLine(source, /^(?:info|"info"|'info')\s*:/u) === undefined
+        ? undefined
+        : matchingLine(
+            source,
+            /^(?:(?:openapi|"openapi"|'openapi')\s*:\s*["']?3\.\d+\.\d+["']?|(?:swagger|"swagger"|'swagger')\s*:\s*["']?2\.0["']?)\s*(?:#.*)?$/u,
+          );
+    },
+  ),
+  contentDetector(
+    "tool.sql-migrations",
+    "Migraciones SQL",
+    [{ pattern: "**/migrations/**/*.sql", format: "text" }],
+    "migration-statement",
+    (file) =>
+      matchingLine(
+        withoutBlockComments(text(file)),
+        /^\s*(?:CREATE|ALTER|DROP|RENAME|TRUNCATE|INSERT|UPDATE|DELETE|MERGE|GRANT|REVOKE|COMMENT|DO)\b/iu,
+      ),
+  ),
 ];
 
 const matches = (path: string, pattern: FilePattern): boolean => {
   const normalizedPath = path.replaceAll("\\", "/").toLowerCase();
   const normalizedPattern = pattern.pattern.toLowerCase();
-  if (normalizedPattern.startsWith("**/")) {
-    const suffix = normalizedPattern.slice(3).replace("*", "");
-    return (
-      normalizedPath.includes(suffix.slice(0, suffix.lastIndexOf("/"))) &&
-      normalizedPath.endsWith(suffix.slice(suffix.lastIndexOf("/") + 1))
-    );
-  }
   const basename = normalizedPath.split("/").pop() ?? "";
-  if (normalizedPattern.startsWith("*")) return basename.endsWith(normalizedPattern.slice(1));
-  return basename === normalizedPattern;
+  if (!normalizedPattern.includes("*")) return basename === normalizedPattern;
+  if (normalizedPattern.startsWith("*.") && !normalizedPattern.includes("/")) return basename.endsWith(normalizedPattern.slice(1));
+  const expression = normalizedPattern
+    .split("/")
+    .map((part, index, parts) => {
+      if (part === "**") return "(?:[^/]+/)*";
+      const segment = part.split("*").map(escapeRegExp).join("[^/]*");
+      return index === parts.length - 1 ? segment : segment + "/";
+    })
+    .join("");
+  return new RegExp("^" + expression + "$", "u").test(normalizedPattern.includes("/") ? normalizedPath : basename);
 };
 
 export const detectionEvidence = (claimValue: DetectionClaim): StackEvidence => claimValue.evidence;
@@ -229,6 +356,7 @@ const configDetector = (id: string, displayName: string, names: readonly string[
   detect: (file) => {
     if (!valid(file)) return [];
     const name = file.path.split("/").pop()?.toLowerCase() ?? "";
+    if (id === "tool.supabase.config" && !/(?:^|\/)supabase\/config\.toml$/iu.test(file.path)) return [];
     return names.includes(name) ? [claim(category, id, displayName, "explicit", file, name, id)] : [];
   },
 });
@@ -250,7 +378,7 @@ const configDetectors: readonly StackDetector[] = [
   configDetector("tool.vercel.config", "Vercel", ["vercel.json"], "tool"),
 ];
 
-const allDetectors: readonly StackDetector[] = [...detectors, ...configDetectors];
+const allDetectors: readonly StackDetector[] = [...detectors, ...configDetectors, ...capabilityDetectors];
 
 export class DefaultStackDetectorRegistry implements StackDetectorRegistry {
   readonly detectors = allDetectors;

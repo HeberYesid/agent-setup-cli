@@ -6,7 +6,7 @@ import { NodeProjectGateway } from "../src/infrastructure/fs/project-gateway.js"
 
 const root = resolve("virtual", "input");
 const canonicalRoot = resolve("virtual", "canonical");
-const canonicalDisplayRoot = canonicalRoot.split("\\").join("/");
+const canonicalDisplayRoot = canonicalRoot.replaceAll("\\", "/");
 
 class ValidationFake implements ProjectValidationPort {
   readonly files = new Map<string, Uint8Array>();

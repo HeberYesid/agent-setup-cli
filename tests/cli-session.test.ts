@@ -1,3 +1,4 @@
+import { builtinAgentComponents } from "../src/infrastructure/agent/builtin-components.js";
 import { describe, expect, it } from "vitest";
 import { parseArgsResult, runCli } from "../src/cli/main.js";
 import { SessionOrchestrator } from "../src/application/session/orchestrator.js";
@@ -52,14 +53,7 @@ const baseUi = (
     /* assertion uses returned summary */
   },
 });
-const component: ComponentDefinition = {
-  id: "rule" as ComponentId,
-  type: "agent-rule",
-  name: "Rule",
-  description: "Rule",
-  compatibility: { op: "always" },
-  source: { kind: "builtin", origin: "test" },
-};
+const component: ComponentDefinition = builtinAgentComponents.find((c) => c.id === "rule.project-safety")!;
 const change: FileChange = {
   id: "rule:rule",
   componentId: component.id,
@@ -178,11 +172,8 @@ describe("CLI task 8", () => {
     );
     expect(unknown.status).toBe("invalid-input");
 
-    const incompatible = {
-      ...component,
-      compatibility: { op: "stack", category: "language", oneOf: ["typescript"] } as const,
-    };
-    const ui = baseUi([component.id]);
+    const incompatible = builtinAgentComponents.find((c) => c.id === "rule.testing.jest")!;
+    const ui = baseUi([incompatible.id]);
     ui.confirmIncompatible = async () => false;
     const omitted = await makeOrchestrator({ componentDefinitions: [incompatible] }).run(
       { targetPath: String(root), mode: "manual", verbose: false, recover: false },
