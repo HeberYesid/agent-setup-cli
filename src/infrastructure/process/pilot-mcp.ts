@@ -54,7 +54,8 @@ export async function pilotMcp(args: readonly string[]) {
   const script = await read(launcher);
   if (!script || digest(script.replaceAll("\r\n", "\n").trim()) !== scriptDigest)
     throw new Error("El lanzador de Chrome está ausente o difiere del piloto revisado.");
-  const pkg = parseObject((await read("package.json")) ?? "{}");
+  const packageText = (await read("package.json")) ?? "{}";
+  const pkg = parseObject(packageText);
   const deps = pkg.devDependencies;
   if (typeof deps !== "object" || !deps || !("chrome-devtools-mcp" in deps) || deps["chrome-devtools-mcp"] !== "1.17.0")
     throw new Error("Se requiere la dependencia local chrome-devtools-mcp 1.17.0 del piloto.");
@@ -102,6 +103,19 @@ export async function pilotMcp(args: readonly string[]) {
     propose(target.path, before, after);
   }
   await migrateLegacy(read, propose);
+  if ((await read("scripts/mcp-sync.mjs")) !== undefined) {
+    const engine = (deps as Record<string, unknown>)["auto-ai-setup"];
+    if (typeof engine !== "string" || !/^(?:0\.1\.0|file:(?:.*[/\\])?auto-ai-setup-0\.1\.0\.tgz)$/.test(engine))
+      throw Error("Instala primero auto-ai-setup 0.1.0 desde el paquete privado.");
+    const scripts = pkg.scripts;
+    if (scripts && typeof scripts === "object" && "ai:update" in scripts) {
+      const previous = "pnpm update --latest --save-exact agent-browser chrome-devtools-mcp ctx7 supabase vercel";
+      if (scripts["ai:update"] === previous) {
+        scripts["ai:update"] = "node scripts/ai.mjs update";
+        propose("package.json", packageText, JSON.stringify(pkg, null, 2) + "\n");
+      } else if (scripts["ai:update"] !== "node scripts/ai.mjs update") throw Error("Revisa el acceso personalizado ai:update.");
+    }
+  }
   const files = changes.map(({ destination, action }) => ({ destination, action }));
   const fingerprint = digest(JSON.stringify({ root, agents, id, inputs: [...inputs], changes }));
   const preview = { agents, server: id, launcher, files, fingerprint };

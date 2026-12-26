@@ -381,3 +381,11 @@ El MVP no mantiene un catálogo propio. La única fuente autorizada es la TUI of
 ## Licencia
 
 Distribuido bajo la [licencia MIT](LICENSE). Copyright © 2026 Heber Yesid.
+
+## Herramientas del piloto
+
+En una copia, instala el archivo privado `auto-ai-setup-0.1.0.tgz` como dependencia de desarrollo local con el gestor del proyecto y scripts de instalación deshabilitados. Revisa el lockfile por separado. Desde la raíz del consumidor usa el ejecutable instalado con `tools check --path .`, incluso sin agentes. El diagnóstico compara las versiones declaradas en aiTools y devDependencies con los manifiestos instalados y comprueba gh del sistema. No valida sesiones, acceso de red ni el funcionamiento de cada binario.
+
+Después de migrar el piloto, ejecuta los accesos con `npm run`, `pnpm run` o `bun run`. Los accesos ai:setup y ai:check añaden la comprobación de los destinos seleccionados. ai:update muestra versiones. Con argumentos exactos como `npm run ai:update -- ctx7@0.13.8` propone el comando del gestor y señala cambios mayores sin ejecutarlos. Chrome queda fijado a la versión revisada.
+
+ai:skills:update compara la skill incluida en agent-browser y una candidata de find-docs depositada manualmente en `.local/revision/find-docs/SKILL.md` con las activas. Verifica origen y revisión antes de integrar diferencias. No descarga, sustituye ni activa skills. El ctx7 local se reserva para uso manual. Sigue la política de rutas externas de find-docs.

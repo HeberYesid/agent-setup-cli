@@ -1,5 +1,6 @@
 import { createInterface } from "node:readline/promises";
 import { launcher, profilePath } from "../agent/pilot-profile.js";
+import { pilotTools } from "./pilot-tools.js";
 import { pilotMcp } from "./pilot-mcp.js";
 import { createRequire } from "node:module";
 import { stdin, stdout, stderr, env } from "node:process";
@@ -176,6 +177,20 @@ export const createDefaultCliDependencies = (): { readonly terminal: NodeCliTerm
 };
 
 export const runNodeCli = async (args: readonly string[] = process.argv.slice(2)): Promise<void> => {
+  if (args[0] === "tools") {
+    try {
+      const [, action, flag, path, ...updates] = args;
+      if (!action || flag !== "--path" || !path || (action !== "update" && updates.length))
+        throw Error("Uso: tools check|setup|update|skills --path <proyecto> [nombre@versión]");
+      const result = pilotTools(path, action, updates);
+      stdout.write(JSON.stringify(result) + "\n");
+      process.exitCode = result.status === "pending" ? 1 : 0;
+    } catch (error) {
+      stderr.write((error instanceof Error ? error.message : "Error de herramientas") + "\n");
+      process.exitCode = 2;
+    }
+    return;
+  }
   if (args[0] === "mcp") {
     try {
       const result = await pilotMcp(args.slice(1));

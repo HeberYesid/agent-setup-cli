@@ -12,11 +12,28 @@ if(args.includes("--check") && result.status==="pending") process.exitCode=1
   ],
   "scripts/ai.mjs": [
     "258022b1e33d0237c7d0bba0494f96f0fcd0cd1deb0943690c8bbe449a2b8168",
-    `import { pilotMcp } from "auto-ai-setup"
-import { fileURLToPath } from "node:url"
-const result=await pilotMcp(["--path",fileURLToPath(new URL("../",import.meta.url)),"--check"])
-console.log(JSON.stringify(result))
-if(result.status==="pending" && !process.argv.includes("--soft"))process.exitCode=1
+    `import {pilotMcp,pilotTools} from "auto-ai-setup"
+import {fileURLToPath} from "node:url"
+const root=fileURLToPath(new URL("../",import.meta.url))
+const [action,...args]=process.argv.slice(2)
+const soft=args.includes("--soft")
+if(!soft){
+ const report=pilotTools(root,action,args)
+ console.log(JSON.stringify(report))
+ if(report.status==="pending")process.exitCode=1
+ if(["check","setup"].includes(action)){
+ const plan=await pilotMcp(["--path",root,"--check"])
+ console.log(JSON.stringify(plan))
+ if(plan.status==="pending")process.exitCode=1
+ }
+}
+`,
+  ],
+  "scripts/skills.mjs": [
+    "34ded73309a92b85f713a030fbc50a491f825788b1605c64ee6ea66503839341",
+    `import {pilotTools} from "auto-ai-setup"
+import {fileURLToPath} from "node:url"
+console.log(JSON.stringify(pilotTools(fileURLToPath(new URL("../",import.meta.url)),"skills")))
 `,
   ],
   "AGENTS.md": [
