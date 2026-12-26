@@ -48,11 +48,6 @@ export interface TransactionEngineOptions {
   readonly now?: () => string;
 }
 
-interface Snapshot {
-  readonly entry: JournalEntry;
-  readonly bytes?: Uint8Array;
-}
-
 const terminal = (phase: RecoveryJournal["phase"]): boolean => phase === "committed" || phase === "rolled-back";
 const digest = (bytes: Uint8Array): Sha256 => createHash("sha256").update(bytes).digest("hex") as Sha256;
 const textError = (error: unknown): string => (error instanceof Error ? error.message : String(error));
@@ -115,33 +110,16 @@ export class PersistentTransactionEngine implements TransactionEngine {
       return this.incomplete(`Unable to persist transaction journal: ${textError(cause)}`);
     }
     const receipts: CommitReceipt[] = [];
-    const snapshots: Snapshot[] = [];
     try {
-      const prepared = await this.prepare(plan, entries, signal, snapshots);
-      if (!prepared.ok) {
-        journal = {
-          ...journal,
-          entries: journal.entries.map(
-            (entry) => snapshots.find((snapshot) => snapshot.entry.operationId === entry.operationId)?.entry ?? entry,
-          ),
-        };
-        return await this.failAndRollback(journal, receipts, prepared.error.message);
-      }
-      journal = {
-        ...journal,
-        phase: "prepared",
-        entries: journal.entries.map(
-          (entry) => snapshots.find((snapshot) => snapshot.entry.operationId === entry.operationId)?.entry ?? entry,
-        ),
-      };
+      const prepared = await this.prepare(plan, entries, signal);
+      if (!prepared.ok) return await this.failAndRollback(journal, receipts, prepared.error.message);
+      journal = { ...journal, phase: "prepared" };
       await this.saveJournal(journal);
       if (signal.aborted) return await this.failAndRollback(journal, receipts, "Execution cancelled during prepare", true);
       journal = { ...journal, phase: "committing" };
       await this.saveJournal(journal);
-      for (let index = 0; index < prepared.value.length; index += 1) {
+      for (const item of prepared.value) {
         if (signal.aborted) return await this.failAndRollback(journal, receipts, "Execution cancelled during commit", true);
-        const item = prepared.value[index];
-        if (item === undefined) continue;
         const receipt = await item.operation.commit(item.prepared);
         if (!receipt.ok) return await this.failAndRollback(journal, receipts, receipt.error.message);
         receipts.push(receipt.value);
@@ -154,8 +132,7 @@ export class PersistentTransactionEngine implements TransactionEngine {
       if (!state.ok) return await this.failAndRollback(journal, receipts, state.error.message);
       journal = { ...journal, phase: "committed" };
       await this.saveJournal(journal);
-      await this.discardTerminalJournal(journal);
-      await this.releaseLock(plan.runId);
+      await this.completeJournal(journal);
       const applied = receipts.map((receipt) => receipt.operationId);
       return {
         status: "committed",
@@ -205,8 +182,7 @@ export class PersistentTransactionEngine implements TransactionEngine {
     }
     current = { ...current, phase: "rolled-back", manualReviewPaths: [] };
     await this.saveJournal(current);
-    await this.discardTerminalJournal(current);
-    await this.releaseLock(journal.runId);
+    await this.completeJournal(current);
     return { status: "restored", exitCode: 1, restored: result.restored, manualReviewPaths: [], errors: result.errors };
   }
   private approvedEntries(plan: ApprovedPlan): JournalEntry[] {
@@ -228,21 +204,20 @@ export class PersistentTransactionEngine implements TransactionEngine {
 
   private async prepare(
     plan: ApprovedPlan,
-    entries: readonly JournalEntry[],
+    entries: JournalEntry[],
     signal: AbortSignal,
-    snapshots: Snapshot[],
   ): Promise<Result<readonly { operation: TransactionOperation; prepared: PreparedOperation }[]>> {
     const prepared: { operation: TransactionOperation; prepared: PreparedOperation }[] = [];
     const changes = new Map(plan.fileChanges.map((change) => [change.id, change]));
-    for (const entry of entries) {
+    for (const [index, entry] of entries.entries()) {
       if (signal.aborted) return err(failure("Execution cancelled during prepare"));
       const change = changes.get(entry.operationId);
       if (change === undefined) return err(failure(`Approved operation is not present in the plan`));
-      const current = await this.snapshot(plan, change, entry, entries.indexOf(entry));
+      const current = await this.snapshot(plan, change, entry, index);
       if (!current.ok) return current;
-      snapshots.push(current.value);
-      if (current.value.entry.prior.existed && change.afterDigest !== undefined && current.value.entry.prior.digest === change.afterDigest)
-        continue;
+      // Keep the in-memory journal current even if a later prepare step throws.
+      entries[index] = current.value;
+      if (current.value.prior.existed && change.afterDigest !== undefined && current.value.prior.digest === change.afterDigest) continue;
       const operation = this.operations.get(entry.operationId) ?? this.defaultFileOperation(change);
       if (operation === undefined) return err(failure(`No approved operation implementation exists for ${entry.operationId}`));
       const context: TxContext = { plan, signal };
@@ -290,25 +265,24 @@ export class PersistentTransactionEngine implements TransactionEngine {
     return new ContentFileOperation(this.fileSystem, change, bytes);
   }
 
-  private async snapshot(plan: ApprovedPlan, change: FileChange, entry: JournalEntry, index: number): Promise<Result<Snapshot>> {
+  private async snapshot(plan: ApprovedPlan, change: FileChange, entry: JournalEntry, index: number): Promise<Result<JournalEntry>> {
     const exists = await this.fileSystem.exists(change.destination);
     if (!exists) {
       if (change.action === "modify" || change.beforeDigest !== undefined)
         return err(failure(`Modify precondition failed for ${change.destination}`, "VERIFY_FAILED"));
-      return ok({ entry: { ...entry, prior: { existed: false } } });
+      return ok(entry);
     }
     const bytes = await this.fileSystem.read(change.destination);
     const before = digest(bytes);
-    if (change.afterDigest !== undefined && before === change.afterDigest)
-      return ok({ entry: { ...entry, prior: { existed: true, digest: before, backupPath: backupPath(plan.runId, index) } } });
+    const path = backupPath(plan.runId, index);
+    const savedEntry: JournalEntry = { ...entry, prior: { existed: true, digest: before, backupPath: path } };
+    if (before === change.afterDigest) return ok(savedEntry);
     if (change.action === "create") return err(failure(`Create precondition failed for ${change.destination}`, "VERIFY_FAILED"));
     if (change.beforeDigest !== undefined && before !== change.beforeDigest)
       return err(failure(`Concurrent change detected at ${change.destination}`, "VERIFY_FAILED"));
-    const savedEntry: JournalEntry = { ...entry, prior: { existed: true, digest: before, backupPath: backupPath(plan.runId, index) } };
-    const backup = await this.writeDurable(savedEntry.prior.existed ? savedEntry.prior.backupPath : backupPath(plan.runId, index), bytes);
+    const backup = await this.writeDurable(path, bytes);
     if (!backup.ok) return err(backup.error);
-    const backedUp: JournalEntry = { ...savedEntry, status: "backed-up" };
-    return ok({ entry: backedUp, bytes });
+    return ok({ ...savedEntry, status: "backed-up" });
   }
 
   private async verifyCommitted(prepared: PreparedOperation): Promise<Result<void>> {
@@ -386,8 +360,7 @@ export class PersistentTransactionEngine implements TransactionEngine {
         manualReviewPaths: result.manualReviewPaths,
         journal: result.journal,
       };
-    await this.discardTerminalJournal(result.journal);
-    await this.releaseLock(journal.runId);
+    await this.completeJournal(result.journal);
     return {
       status: "rolled-back",
       exitCode: cancelled ? 0 : 1,
@@ -430,12 +403,12 @@ export class PersistentTransactionEngine implements TransactionEngine {
     const restored = await this.restoreEntries(current);
     errors.push(...restored.errors);
     paths.push(...restored.manualReviewPaths);
+    const restoredIds = new Set(restored.restored);
+    const manualReviewPaths = [...new Set(paths)];
     current = {
       ...current,
-      entries: current.entries.map((entry) =>
-        restored.restored.includes(entry.operationId) ? { ...entry, status: "restored" as const } : entry,
-      ),
-      manualReviewPaths: [...new Set(paths)],
+      entries: current.entries.map((entry) => (restoredIds.has(entry.operationId) ? { ...entry, status: "restored" as const } : entry)),
+      manualReviewPaths,
     };
     if (paths.length === 0) current = { ...current, phase: "rolled-back" };
     try {
@@ -443,7 +416,7 @@ export class PersistentTransactionEngine implements TransactionEngine {
     } catch (cause) {
       errors.push(textError(cause));
     }
-    return { journal: current, errors, manualReviewPaths: [...new Set(paths)] };
+    return { journal: current, errors, manualReviewPaths };
   }
 
   private async restoreEntries(
@@ -507,6 +480,11 @@ export class PersistentTransactionEngine implements TransactionEngine {
    * evidence and is always kept. Directory removal is non-recursive, so it can never reach content
    * this engine did not create.
    */
+  private async completeJournal(journal: RecoveryJournal): Promise<void> {
+    await this.discardTerminalJournal(journal);
+    await this.releaseLock(journal.runId);
+  }
+
   private async discardTerminalJournal(journal: RecoveryJournal): Promise<void> {
     await this.cleanupArtifacts(journal);
     if (journal.manualReviewPaths.length > 0) return;

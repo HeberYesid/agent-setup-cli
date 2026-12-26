@@ -118,6 +118,26 @@ describe("PersistentTransactionEngine", () => {
     expect(new TextDecoder().decode(await fileSystem.read(safe(".kiro/prompts/demo.md")))).toBe("old");
   });
 
+  it("keeps the original file and releases the lock when preparation throws after backup", async () => {
+    const fileSystem = new FakeFileSystem();
+    const path = safe(".kiro/prompts/demo.md");
+    fileSystem.seed(path, "old");
+    const plan = planFor("new", "modify", sha("old"));
+    const content = new TextEncoder().encode("new");
+    class FailingOperation extends ContentFileOperation {
+      override async prepare(): Promise<never> {
+        throw new Error("preparation interrupted");
+      }
+    }
+    const operation = new FailingOperation(fileSystem, plan.fileChanges[0]!, content);
+    const engine = new PersistentTransactionEngine({ fileSystem, operations: new Map([["file:demo", operation]]) });
+    const result = await engine.apply(plan, new AbortController().signal);
+    expect(result).toMatchObject({ status: "rolled-back", errors: ["preparation interrupted"], manualReviewPaths: [] });
+    expect(new TextDecoder().decode(await fileSystem.read(path))).toBe("old");
+    const retry = new PersistentTransactionEngine({ fileSystem, fileContents: new Map([["file:demo", content]]) });
+    expect((await retry.apply(plan, new AbortController().signal)).status).toBe("committed");
+  });
+
   it("does not create a journal or acquire a lock when cancelled before prepare", async () => {
     const fileSystem = new FakeFileSystem();
     const controller = new AbortController();
