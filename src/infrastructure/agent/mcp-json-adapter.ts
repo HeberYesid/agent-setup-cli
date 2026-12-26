@@ -178,6 +178,10 @@ export class McpJsonWorkspaceAdapter implements ComponentAdapter<KiroMcpComponen
     this.codec = codec;
   }
 
+  public get agents(): readonly AgentId[] {
+    return [this.dialect.agent];
+  }
+
   public supports(component: KiroMcpComponentDefinition): boolean {
     return component.type === "mcp-server" && component.mcp !== undefined;
   }

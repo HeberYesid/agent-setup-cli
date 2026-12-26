@@ -105,9 +105,20 @@ La CLI detecta los agentes por archivos y directorios existentes. Por ejemplo, `
 
 La CLI escribe la configuración aprobada sin iniciar los servidores MCP ni ejecutar los hooks. En Codex gestiona bloques delimitados dentro de `.codex/config.toml`.
 
+El catálogo de la sesión muestra los componentes disponibles para el agente elegido. Si eliges varios, muestra la unión e indica los destinos compatibles de cada componente. En modo automático también se aplican los requisitos del stack. La confirmación manual de un requisito del stack no amplía los destinos del componente. Por ejemplo, un hook al guardar un archivo solo aparece para Kiro y un comando slash no se ofrece para Codex.
+
 ## Subcomandos
 
 Los ejemplos con `auto-ai-setup` suponen que tienes el ejecutable local disponible. Desde el repositorio puedes sustituirlo por `node dist/cli/bin.js`. Para `methodology` y `mcp`, la vista previa devuelve una huella que puedes pasar a `--apply` en otra ejecución con las mismas opciones. Si cambia el plan, revisa la nueva propuesta. Con `--check`, el código 0 indica que todo está al día, 1 que quedan cambios y 2 que hubo un error.
+
+### Catálogo de componentes
+
+```bash
+auto-ai-setup catalog
+auto-ai-setup catalog --agents codex,claude-code
+```
+
+El catálogo integrado se devuelve en JSON. Cada entrada incluye los requisitos del stack en `compatibility` y los agentes disponibles en `availableAgents`. Si indicas agentes, solo se incluyen las entradas compatibles con alguno de ellos. El comando no inspecciona el stack ni instala componentes.
 
 ### Metodología opcional
 

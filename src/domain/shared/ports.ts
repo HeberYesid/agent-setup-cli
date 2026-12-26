@@ -51,6 +51,7 @@ export interface UserInteraction {
    * keep their current behaviour; when it is absent the session falls back to footprint detection.
    */
   chooseAgents?(view: AgentSelectionView): Promise<readonly import("../agent/models.js").AgentId[]>;
+  showComponents?(view: import("../catalog/models.js").ComponentSelectionView, mode: RunMode): void;
   selectComponents(view: import("../catalog/models.js").ComponentSelectionView, mode?: RunMode): Promise<readonly ComponentId[]>;
   confirmIncompatible?(component: ComponentDefinition, decision: import("../planning/models.js").CompatibilityDecision): Promise<boolean>;
   confirmExternal?(command: readonly string[], purpose: string): Promise<boolean>;
@@ -130,6 +131,8 @@ export interface ExternalOperationApproval {
 }
 
 export interface ComponentAdapter<D extends ComponentDefinition = ComponentDefinition> {
+  /** Agents that read this adapter’s destination. */
+  readonly agents?: readonly import("../agent/models.js").AgentId[];
   supports(component: D): boolean;
   inspect(ctx: InspectionContext, component: D): Promise<CurrentComponentState>;
   propose(ctx: PlanningContext, component: D): Promise<readonly ProposedOperation[]>;

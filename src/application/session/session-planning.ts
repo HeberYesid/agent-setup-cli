@@ -62,15 +62,28 @@ export const prepareSessionPlan = async (context: PlanningContext, dependencies:
   const mode = await ui.chooseMode(input.mode);
   const excluded = new Set(dependencies.excludedComponents);
   const requested = input.components ?? profile?.components?.filter((id) => !excluded.has(id));
+  const projectionService = dependencies.projectionFactory(root, agents, snapshot);
+  const agentAvailability = await projectionService.agentAvailability(definitions);
   const view = createComponentSelectionView(
     definitions.filter(({ id }) => !excluded.has(id)),
-    { stack, ...(agents ? { agents } : {}), cliRecommendations: recommendations, ...(catalog === undefined ? {} : { catalog }) },
+    {
+      stack,
+      agentAvailability,
+      ...(agents ? { agents } : {}),
+      cliRecommendations: recommendations,
+      ...(catalog === undefined ? {} : { catalog }),
+    },
     mode === "manual" || requested !== undefined,
   );
   if (input.verbose)
     for (const { definition, assessment } of view.components)
       if (assessment) context.explain?.(definition.id + " - " + String(assessment.score) + "/100 - " + assessment.reason);
-  const selections = await selectComponents(view, mode, ui, warnings, requested);
+  const supported = requested?.filter((id) => {
+    if (agentAvailability.get(id)?.length !== 0) return true;
+    warnings.push(`No selected agent supports ${id}`);
+    return false;
+  });
+  const selections = await selectComponents(view, mode, ui, warnings, supported);
   const pilotChrome = snapshot !== undefined && profile !== undefined && (await reservesPilotChrome(snapshot, profile));
   const compatible = selections.filter(({ definition }) => {
     if (pilotChrome && definition.id === "mcp.chrome-devtools") {
@@ -85,7 +98,7 @@ export const prepareSessionPlan = async (context: PlanningContext, dependencies:
   const projection =
     compatible.length === 0
       ? undefined
-      : await dependencies.projectionFactory(root, agents, snapshot).project({
+      : await projectionService.project({
           root,
           stack,
           cliRecommendations: recommendations,

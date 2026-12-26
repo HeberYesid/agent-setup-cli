@@ -3,6 +3,7 @@ import { Wizard } from "../../cli/wizard.js";
 import { emitKeypressEvents, type Key } from "node:readline";
 import { subcommandUsage } from "../../cli/subcommand-usage.js";
 import { createInterface } from "node:readline/promises";
+import { selectedAgents } from "../agent/pilot-profile.js";
 import { pilotTools } from "./pilot-tools.js";
 import { pilotMcp } from "./pilot-mcp.js";
 import { profileCommand } from "./profiles.js";
@@ -10,7 +11,7 @@ import { runHistory } from "../../cli/history.js";
 import { runDoctor } from "../../cli/doctor.js";
 import { createRequire } from "node:module";
 import { stdin, stdout, stderr, env } from "node:process";
-import type { CanonicalPath } from "../../domain/index.js";
+import type { AgentId, CanonicalPath } from "../../domain/index.js";
 import {
   createAgentTargetResolver,
   createFixedAgentTargetResolver,
@@ -40,7 +41,13 @@ import {
   ProjectEvidenceStackAnalyzer,
   createSessionOrchestrator,
 } from "../../application/session/orchestrator.js";
-import { createChangePlanner, ImmutableApprovalPolicy } from "../../domain/index.js";
+import {
+  AGENT_IDS,
+  asCanonicalPath,
+  compareComponentDefinitions,
+  createChangePlanner,
+  ImmutableApprovalPolicy,
+} from "../../domain/index.js";
 import { runCli, type CliDependencies, type CliInteractionPreferences } from "../../cli/index.js";
 import type { CliTerminal } from "../../cli/terminal.js";
 import type { UserInteraction } from "../../application/session/contracts.js";
@@ -138,6 +145,37 @@ export class NodeCliTerminal implements CliTerminal {
 }
 const createRootFileSystem = (root: CanonicalPath): NodeTransactionalFileSystem => new NodeTransactionalFileSystem(root);
 
+const createAgentProjection = (
+  root: CanonicalPath,
+  agents?: readonly AgentId[],
+  snapshot?: import("../../domain/index.js").FileSystemPort,
+): ComponentInspectionProjection => {
+  const fileSystem = snapshot ?? createRootFileSystem(root);
+  // One resolver per projection: the target agents must be identical for every adapter in a run,
+  // otherwise the plan would not be deterministic. An explicit user selection is honoured as-is;
+  // only without one does the run fall back to detecting footprints.
+  const targets = agents === undefined ? createAgentTargetResolver(fileSystem) : createFixedAgentTargetResolver(agents);
+  return new ComponentInspectionProjection({
+    fileSystem,
+    agentTargets: () => targets.targets(),
+    adapters: [
+      createKiroMcpWorkspaceAdapter(fileSystem, undefined, targets),
+      createClaudeCodeMcpAdapter(fileSystem, targets),
+      createCodexMcpAdapter(fileSystem, targets),
+      createOpenCodeMcpAdapter(fileSystem, targets),
+      createSharedAgentsRuleAdapter(fileSystem, targets),
+      createClaudeRulesAdapter(fileSystem, targets),
+      createKiroSteeringAdapter(fileSystem, targets),
+      createKiroCommandAdapter(fileSystem, undefined, targets),
+      createClaudeCodeCommandAdapter(fileSystem, targets),
+      createOpenCodeCommandAdapter(fileSystem, targets),
+      createKiroHookAdapter(fileSystem, undefined, targets),
+      createClaudeCodeHookAdapter(fileSystem, targets),
+      createCodexHookAdapter(fileSystem, targets),
+    ],
+  });
+};
+
 /** Reads the published version from the package manifest that ships next to `dist/`. */
 const packageVersion = (): string | undefined => {
   try {
@@ -175,31 +213,7 @@ export const createDefaultCliDependencies = (
     planningFileSystem: createRootFileSystem,
     planner: createChangePlanner(),
     approvalPolicy: new ImmutableApprovalPolicy(),
-    projectionFactory: (root, agents, snapshot) => {
-      const fileSystem = snapshot ?? createRootFileSystem(root);
-      // One resolver per projection: the target agents must be identical for every adapter in a run,
-      // otherwise the plan would not be deterministic. An explicit user selection is honoured as-is;
-      // only without one does the run fall back to detecting footprints.
-      const targets = agents === undefined ? createAgentTargetResolver(fileSystem) : createFixedAgentTargetResolver(agents);
-      return new ComponentInspectionProjection({
-        fileSystem,
-        adapters: [
-          createKiroMcpWorkspaceAdapter(fileSystem, undefined, targets),
-          createClaudeCodeMcpAdapter(fileSystem, targets),
-          createCodexMcpAdapter(fileSystem, targets),
-          createOpenCodeMcpAdapter(fileSystem, targets),
-          createSharedAgentsRuleAdapter(fileSystem, targets),
-          createClaudeRulesAdapter(fileSystem, targets),
-          createKiroSteeringAdapter(fileSystem, targets),
-          createKiroCommandAdapter(fileSystem, undefined, targets),
-          createClaudeCodeCommandAdapter(fileSystem, targets),
-          createOpenCodeCommandAdapter(fileSystem, targets),
-          createKiroHookAdapter(fileSystem, undefined, targets),
-          createClaudeCodeHookAdapter(fileSystem, targets),
-          createCodexHookAdapter(fileSystem, targets),
-        ],
-      });
-    },
+    projectionFactory: createAgentProjection,
     transactionFactory: (root, context) => {
       const fileSystem = createRootFileSystem(root);
       return new PersistentTransactionEngine({
@@ -252,6 +266,20 @@ function runTools(args: readonly string[]) {
   return pilotTools(path, action, updates);
 }
 
+async function listCatalog(args: readonly string[]) {
+  const [flag, list] = args;
+  if (args.length !== 0 && (args.length !== 2 || flag !== "--agents" || !list)) throw new Error("Uso: " + subcommandUsage.catalog);
+  const agents = list === undefined ? AGENT_IDS : selectedAgents(list.split(",").map((agent) => agent.trim()));
+  const root = asCanonicalPath(process.cwd());
+  if (!root.ok) throw new Error(root.error.message);
+  const definitions = [...createBuiltinAgentComponents()].sort(compareComponentDefinitions);
+  const availability = await createAgentProjection(root.value, agents).agentAvailability(definitions);
+  return definitions.flatMap(({ id, type, name, description, compatibility }) => {
+    const availableAgents = availability.get(id) ?? [];
+    return availableAgents.length === 0 ? [] : [{ id, type, name, description, compatibility, availableAgents }];
+  });
+}
+
 export const runNodeCli = async (args: readonly string[] = process.argv.slice(2)): Promise<void> => {
   const [command, ...options] = args;
   if (command === "doctor") {
@@ -274,9 +302,14 @@ export const runNodeCli = async (args: readonly string[] = process.argv.slice(2)
     }
     return;
   }
-  if (command === "tools" || command === "mcp" || command === "methodology") {
+  if (command === "catalog" || command === "tools" || command === "mcp" || command === "methodology") {
     try {
-      const result = command === "tools" ? runTools(options) : await pilotMcp(options, command === "methodology");
+      const result =
+        command === "catalog"
+          ? await listCatalog(options)
+          : command === "tools"
+            ? runTools(options)
+            : await pilotMcp(options, command === "methodology");
       stdout.write(JSON.stringify(result) + "\n");
       const checking = command === "tools" || options.includes("--check");
       process.exitCode = checking && "status" in result && result.status === "pending" ? 1 : 0;

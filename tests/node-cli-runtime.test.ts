@@ -35,6 +35,19 @@ describe("Node CLI runtime composition", () => {
     }
   });
 
+  it("lists the catalog with per-agent availability and stack requirements", async () => {
+    const write = vi.spyOn(process.stdout, "write").mockImplementation(() => true);
+    await runNodeCli(["catalog", "--agents", "codex,claude-code"]);
+    expect(process.exitCode).toBe(0);
+    const components = JSON.parse(String(write.mock.calls[0]?.[0])) as Record<string, unknown>[];
+    expect(components.find(({ id }) => id === "hook.guard-lockfile")).toMatchObject({
+      compatibility: { op: "always" },
+      availableAgents: ["claude-code", "codex"],
+    });
+    expect(components.some(({ id }) => id === "hook.format-on-save")).toBe(false);
+    expect(components.find(({ type }) => type === "agent-command")?.availableAgents).toEqual(["claude-code"]);
+  });
+
   it("maps invalid CLI arguments without starting an interactive journey", async () => {
     await runNodeCli(["--unknown"]);
     expect(process.exitCode).toBe(2);
