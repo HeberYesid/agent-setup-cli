@@ -2,6 +2,10 @@
 
 Para instalar y ejecutar la CLI, sigue el [inicio rápido](README.md#inicio-rápido). Esta guía explica dónde cambiar cada comportamiento y cómo comprobarlo.
 
+- [Operación de la CLI](docs/operacion.md) reúne comandos, códigos de salida, destinos y recuperación.
+- [Implementación](docs/implementacion.md) recorre las capas, la detección, el plan, la persistencia, la TUI y el piloto.
+- [Diagnóstico y mejoras](docs/diagnostico-arquitectura.md) explica los hallazgos de Archify, las prioridades y cómo verificar cada cambio.
+
 ## Recorrido de una ejecución
 
 La entrada [bin.ts](src/cli/bin.ts) llama a [runNodeCli](src/infrastructure/process/node-cli-runtime.ts). Ahí se elige entre la sesión de configuración y los subcomandos. Es el primer lugar que conviene revisar si un comando llega al flujo equivocado.
@@ -22,6 +26,10 @@ La [sintaxis compartida](src/cli/subcommand-usage.ts) alimenta la ayuda y los er
 - [pilot-mcp.ts](src/infrastructure/process/pilot-mcp.ts) prepara las propuestas de `mcp` y `methodology`. Recalcula la huella al recibir `--apply` y usa el mismo motor transaccional que la sesión principal.
 - [methodology.ts](src/infrastructure/process/methodology.ts) selecciona los [recursos de metodología](resources/metodologia/) y los destinos de las instrucciones. Si añades una plantilla, revisa también la lista de recursos.
 - [pilot-tools.ts](src/infrastructure/process/pilot-tools.ts) compara versiones y Skills locales. [pilot-migration.ts](src/infrastructure/process/pilot-migration.ts) contiene las sustituciones reconocidas para los scripts del piloto.
+
+## Explorar la arquitectura con Archify
+
+Usa `pnpm run architecture` para generar el mapa de la CLI y el diagnóstico de dependencias. La [guía de Archify](docs/archify/README.md) explica la instalación local, el alcance del análisis y los recorridos por el código.
 
 ## Dónde hacer cambios
 
