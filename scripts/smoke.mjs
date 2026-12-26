@@ -1,3 +1,4 @@
+import assert from "node:assert/strict";
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { tmpdir } from "node:os";
@@ -19,7 +20,10 @@ const packDestination = join(temporaryRoot, "pack");
 const installDestination = join(temporaryRoot, "sandbox");
 await mkdir(packDestination, { recursive: true });
 await mkdir(installDestination, { recursive: true });
-await writeFile(join(installDestination, "package.json"), '{"name":"auto-ai-setup-smoke-sandbox","private":true}\n');
+await writeFile(
+  join(installDestination, "package.json"),
+  '{"name":"auto-ai-setup-smoke-sandbox","private":true,"packageManager":"pnpm@11.15.1"}\n',
+);
 
 try {
   const packStatus = runShell(`pnpm pack --pack-destination ${quote(packDestination)}`, repositoryRoot);
@@ -36,6 +40,73 @@ try {
     throw new Error("packed package is not an ESM package with the expected CLI bin");
   }
 
+  assert.equal(installedPackage.private, true);
+  const installedRoot = join(installDestination, "node_modules", "auto-ai-setup");
+  const archive = spawnSync("tar", ["-tf", join(packDestination, tarball)], { encoding: "utf8" });
+  assert.equal(archive.status, 0, archive.stderr);
+  for (const item of archive.stdout.trim().split(/\r?\n/)) {
+    assert.ok(item.startsWith("package/") && !item.includes(".."));
+    const relative = item.slice("package/".length);
+    const file = join(installedRoot, relative);
+    assert.match(
+      relative,
+      /^(?:dist\/.*\.(?:js|ts|map)|resources\/metodologia\/.*\.(?:md|mjs)|package\.json|LICENSE|README\.md|PROCEDENCIA\.md)$/,
+    );
+    const text = await readFile(file, "utf8");
+    assert.doesNotMatch(
+      text,
+      /[a-z]:[\\/]+Users[\\/]+[^\\/\s]+[\\/]+\.t3|-----BEGIN (?:RSA |OPENSSH )?PRIVATE KEY-----|ghp_[a-zA-Z0-9]{36}|npm_[a-zA-Z0-9]{36}/i,
+      relative,
+    );
+  }
+  const cli = join(installedRoot, installedPackage.bin["auto-ai-setup"]);
+  const target = join(temporaryRoot, "proyecto externo");
+  await mkdir(target);
+  const run = (args, status = 0) => {
+    const result = spawnSync(process.execPath, args, { cwd: installDestination, encoding: "utf8" });
+    assert.equal(result.status, status, result.stderr);
+    return result.stdout;
+  };
+  const opts = [cli, "methodology", "--path", target, "--agents", "codex,opencode"];
+  const preview = JSON.parse(run(opts));
+  assert.deepEqual(await readdir(target), []);
+  run([...opts, "--apply", preview.fingerprint]);
+  assert.deepEqual(JSON.parse(run(opts)).files, []);
+  const verify = join(target, ".ai/metodologia/verificar.mjs");
+  const catalog = join(target, "feature_list.json");
+  const task = { id: 1, name: "breve", status: "done", sdd: false };
+  await writeFile(catalog, JSON.stringify({ features: [task] }));
+  run([verify]);
+  await writeFile(catalog, JSON.stringify({ features: [{ ...task, sdd: true }] }));
+  run([verify], 1);
+  assert.equal((await readFile(join(target, "AGENTS.md"), "utf8")).match(/metodologia:begin/g)?.length, 1);
+  // Simular una interrupción después de escribir dos destinos sin cerrar el diario.
+  const recovery = join(installDestination, "recovery.mjs");
+  await writeFile(
+    recovery,
+    `import {PersistentTransactionEngine,NodeTransactionalFileSystem} from "auto-ai-setup";
+import {mkdir,writeFile,readFile} from "node:fs/promises";
+import {createHash} from "node:crypto";
+import {join} from "node:path";
+import assert from "node:assert/strict";
+const root=process.argv[2],runId="test-recovery",base=".auto-ai-setup/transactions/"+runId;
+const sha=text=>createHash("sha256").update(text).digest("hex");
+await mkdir(join(root,base,"backups"),{recursive:true});
+const backupPath=base+"/backups/000000.bak";
+await writeFile(join(root,backupPath),"anterior");
+await writeFile(join(root,"uno.md"),"aplicado");
+await writeFile(join(root,"dos.md"),"posterior");
+const engine=new PersistentTransactionEngine({fileSystem:new NodeTransactionalFileSystem(root)});
+const journal={root,runId,phase:"committing",schemaVersion:1,planHash:sha("prueba"),manualReviewPaths:[],entries:["uno.md","dos.md"].map((destination,i)=>({destination,operationId:destination,status:"committed",prior:i?{existed:false}:{existed:true,backupPath,digest:sha("anterior")},desiredDigest:sha("aplicado")}))};
+const report=await engine.recover(journal);
+assert.deepEqual(report.manualReviewPaths,["dos.md"]);
+assert.equal(await readFile(join(root,"uno.md"),"utf8"),"anterior");
+assert.equal(await readFile(join(root,"dos.md"),"utf8"),"posterior");
+await writeFile(join(root,"dos.md"),"aplicado");
+assert.equal((await engine.recover(journal)).status,"restored");
+`,
+  );
+  run([recovery, target]);
   const binSource = await readFile(
     join(installDestination, "node_modules", "auto-ai-setup", installedPackage.bin["auto-ai-setup"]),
     "utf8",
@@ -44,7 +115,16 @@ try {
 
   // Execute the published bin exactly as consumers do, through npx against the
   // already-installed package (no network fetch thanks to --no-install).
-  const cliStatus = runShell("npx --no-install auto-ai-setup --unknown", installDestination);
+  const pnpmStatus = runShell("pnpm exec auto-ai-setup --unknown", installDestination);
+  assert.equal(pnpmStatus, 2);
+  const npmProject = join(temporaryRoot, "npm");
+  await mkdir(npmProject);
+  await writeFile(join(npmProject, "package.json"), '{"private":true}\n');
+  assert.equal(
+    runShell("npm install --offline --ignore-scripts --no-audit --no-fund " + quote(join(packDestination, tarball)), npmProject),
+    0,
+  );
+  const cliStatus = runShell("npx --no-install auto-ai-setup --unknown", npmProject);
   if (cliStatus !== 2) throw new Error(`CLI smoke validation expected exit code 2, received ${cliStatus}`);
 
   process.stdout.write("Smoke validation passed: packed ESM bin, shebang, sandbox install, and npx --no-install exit-code mapping.\n");

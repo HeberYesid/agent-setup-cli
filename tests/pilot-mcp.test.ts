@@ -143,3 +143,38 @@ it("admite metodología sin agente", async () => {
   roots.push(root);
   expect(await pilotMcp(["--path", root], true)).toMatchObject({ agents: [], status: "pending" });
 });
+
+it("rechaza opciones incompatibles y configuraciones no reconocidas", async () => {
+  const { args, root, toml, original } = await fixture();
+  for (const more of [["--apply"], ["--path", root], ["--otro"], ["--check", "--t3"], ["--apply", "--check"]])
+    await expect(pilotMcp([...args, ...more])).rejects.toThrow();
+  for (const text of ["{", "[]", "{}"]) {
+    await writeFile(join(root, ".mcp.json"), text);
+    await expect(pilotMcp(args)).rejects.toThrow();
+  }
+  await writeFile(join(root, ".mcp.json"), JSON.stringify({ mcpServers: { chrome_devtools: chrome } }));
+  for (const arg of ["absent", "args = nope", "args = []", 'args = ["./otro"]']) {
+    await writeFile(toml, original.replace(/^args = .*$/m, arg));
+    await expect(pilotMcp(args)).rejects.toThrow();
+  }
+  await writeFile(toml, "# sin servidores");
+  await writeFile(join(root, "opencode.jsonc"), "{}");
+  await expect(pilotMcp(args)).rejects.toThrow(/jsonc/);
+  await rm(join(root, "opencode.jsonc"));
+  for (const mcp of [42, { "chrome-devtools": chrome }, { chrome_devtools: { command: "ajeno" } }]) {
+    await writeFile(join(root, "opencode.json"), JSON.stringify({ mcp }));
+    await expect(pilotMcp(args)).rejects.toThrow();
+  }
+  await rm(join(root, "opencode.json"));
+  const plan = await preview([...args, "--methodology"]);
+  await pilotMcp([...args, "--methodology", "--apply", plan.fingerprint]);
+  await expect(pilotMcp(["--path", root, "--agents", "codex"])).rejects.toThrow(/retiran/);
+  const next = await preview(args);
+  expect(await pilotMcp([...args, "--apply", next.fingerprint])).toMatchObject({ status: "current" });
+  await writeFile(join(root, ".ai/metodologia/verificar.mjs"), "manual");
+  await expect(pilotMcp([...args, "--methodology"])).rejects.toThrow(/personalizado/);
+  await writeFile(join(root, profilePath), "{}");
+  await expect(pilotMcp(args)).rejects.toThrow(/incompatible/);
+  await writeFile(join(root, "package.json"), "{}");
+  await expect(pilotMcp(args)).rejects.toThrow(/dependencia/);
+});

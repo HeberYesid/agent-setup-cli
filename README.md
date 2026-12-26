@@ -380,7 +380,7 @@ El MVP no mantiene un catálogo propio. La única fuente autorizada es la TUI of
 
 ## Licencia
 
-Distribuido bajo la [licencia MIT](LICENSE). Copyright © 2026 Heber Yesid.
+El motor conserva la [licencia MIT](LICENSE). Esta integración es privada. Consulta la [procedencia y los límites de distribución](PROCEDENCIA.md).
 
 ## Herramientas del piloto
 

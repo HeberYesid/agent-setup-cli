@@ -31,3 +31,93 @@ it.each(["npm", "pnpm", "bun"])("revisa con %s sin ejecutar instalaciones", (man
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+import { vi } from "vitest";
+import { runNodeCli } from "../src/infrastructure/process/node-cli-runtime.js";
+it("valida procedencia, versiones, entradas y conflictos de gestor", () => {
+  const root = mkdtempSync(join(tmpdir(), "diagnostico "));
+  const pkg = (data: unknown) => writeFileSync(join(root, "package.json"), JSON.stringify(data));
+  const devDependencies = { ctx7: "0.13.8", "chrome-devtools-mcp": "1.17.0" };
+  const aiTools = Object.keys(devDependencies);
+  const check = () => pilotTools(root, "update");
+  try {
+    expect(check).toThrow();
+    for (const data of [
+      { aiTools: [] },
+      { aiTools: ["ctx7", "ctx7"] },
+      { aiTools },
+      { aiTools, devDependencies: true },
+      { aiTools: [42], devDependencies },
+      { aiTools: ["desconocida"], devDependencies },
+      { aiTools, devDependencies: {} },
+      { aiTools, devDependencies: { ctx7: "^1.0.0" } },
+      { aiTools, devDependencies, packageManager: "otro@1" },
+    ]) {
+      pkg(data);
+      expect(check).toThrow();
+    }
+    pkg({ aiTools, devDependencies });
+    expect(check).toThrow(/ausente/);
+    writeFileSync(join(root, "package-lock.json"), "{}");
+    expect(check()).toMatchObject({ manager: "npm", command: [] });
+    for (const args of [["extra@1.0.0"], ["ctx7@1.2.3", "ctx7@2.0.0"], ["chrome-devtools-mcp@2.0.0"], ["@1.0.0"], ["ctx7@"], ["ctx7"]])
+      expect(() => pilotTools(root, "update", args)).toThrow();
+    expect(() => pilotTools(root, "otro")).toThrow();
+    const local = join(root, "node_modules/ctx7");
+    mkdirSync(local, { recursive: true });
+    writeFileSync(join(local, "package.json"), JSON.stringify({ name: "ctx7", version: "0.13.9" }));
+    expect(pilotTools(root, "setup").tools?.[0]?.status).toBe("distinta");
+    writeFileSync(join(local, "package.json"), JSON.stringify({ name: "ctx7", version: "0.13.8" }));
+    expect(check().tools?.[0]?.status).toBe("ok");
+    for (const folder of [".agents/skills/find-docs", ".local/revision/find-docs"]) {
+      mkdirSync(join(root, folder), { recursive: true });
+      writeFileSync(join(root, folder, "SKILL.md"), "---\nname: find-docs\n---\ntexto");
+    }
+    const skills = () => pilotTools(root, "skills").skills?.[1]?.status;
+    expect(skills()).toBe("igual");
+    writeFileSync(join(root, ".local/revision/find-docs/SKILL.md"), "---\nname: otro\n---");
+    expect(skills()).toBe("conflicto");
+    writeFileSync(join(root, ".agents/skills/find-docs/SKILL.md"), "invalida");
+    expect(skills()).toBe("conflicto");
+    for (const file of ["bun.lock", "pnpm-lock.yaml"]) writeFileSync(join(root, file), "");
+    expect(check).toThrow(/ambiguo/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+it("devuelve códigos distinguibles para herramientas y metodología", async () => {
+  const root = mkdtempSync(join(tmpdir(), "cli "));
+  const previous = process.exitCode;
+  const out = vi.spyOn(process.stdout, "write").mockReturnValue(true);
+  const err = vi.spyOn(process.stderr, "write").mockReturnValue(true);
+  try {
+    writeFileSync(
+      join(root, "package.json"),
+      JSON.stringify({ packageManager: "npm@11", aiTools: ["ctx7"], devDependencies: { ctx7: "0.13.8" } }),
+    );
+    for (const args of [
+      ["tools"],
+      ["tools", "setup"],
+      ["tools", "check", "--path"],
+      ["tools", "check", "--path", root, "extra"],
+      ["mcp"],
+      ["methodology", "--t3", "--path", root],
+    ]) {
+      await runNodeCli(args);
+      expect(process.exitCode).toBe(2);
+    }
+    await runNodeCli(["tools", "update", "--path", root, "ctx7@0.14.0"]);
+    expect(process.exitCode).toBe(0);
+    await runNodeCli(["tools", "check", "--path", root]);
+    expect(process.exitCode).toBe(1);
+    await runNodeCli(["methodology", "--path", root]);
+    expect(process.exitCode).toBe(0);
+    await runNodeCli(["methodology", "--path", root, "--check"]);
+    expect(process.exitCode).toBe(1);
+  } finally {
+    out.mockRestore();
+    err.mockRestore();
+    process.exitCode = previous;
+    rmSync(root, { recursive: true, force: true });
+  }
+});

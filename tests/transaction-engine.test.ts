@@ -205,10 +205,10 @@ describe("PersistentTransactionEngine", () => {
       ],
       manualReviewPaths: [],
     };
-    fileSystem.seed(".kiro/prompts/demo.md","posterior");
-    expect(await engine.recover(journal)).toMatchObject({status:"incomplete",manualReviewPaths:[".kiro/prompts/demo.md"]});
+    fileSystem.seed(".kiro/prompts/demo.md", "posterior");
+    expect(await engine.recover(journal)).toMatchObject({ status: "incomplete", manualReviewPaths: [".kiro/prompts/demo.md"] });
     expect(new TextDecoder().decode(await fileSystem.read(safe(".kiro/prompts/demo.md")))).toBe("posterior");
-    fileSystem.seed(".kiro/prompts/demo.md","new");
+    fileSystem.seed(".kiro/prompts/demo.md", "new");
     const result = await engine.recover(journal);
     expect(result.status).toBe("restored");
     expect(result.restored).toContain("file:demo");

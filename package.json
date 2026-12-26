@@ -19,7 +19,7 @@
     "type": "git",
     "url": "git+https://github.com/HeberYesid/auto-ai-setup.git"
   },
-  "license": "MIT",
+  "license": "SEE LICENSE IN PROCEDENCIA.md",
   "author": "Heber Yesid <heberyesiddazatoloza@gmail.com>",
   "type": "module",
   "packageManager": "pnpm@11.15.1",
@@ -40,13 +40,11 @@
     }
   },
   "files": [
-    "dist"
+    "dist",
+    "resources/metodologia",
+    "PROCEDENCIA.md"
   ],
-  "publishConfig": {
-    "access": "public"
-  },
   "scripts": {
-    "prepublishOnly": "pnpm run build",
     "format": "pnpm exec prettier --write \"src/**/*.ts\" \"tests/**/*.ts\" \"scripts/**/*.mjs\" \".github/**/*.yml\" \"*.{js,json,jsonc,md,yml,yaml}\"",
     "format:check": "pnpm exec prettier --check \"src/**/*.ts\" \"tests/**/*.ts\" \"scripts/**/*.mjs\" \".github/**/*.yml\" \"*.{js,json,jsonc,md,yml,yaml}\"",
     "lint": "pnpm exec eslint . --max-warnings 0",
@@ -73,5 +71,6 @@
     "typescript": "5.7.2",
     "typescript-eslint": "8.65.0",
     "vitest": "4.1.10"
-  }
+  },
+  "private": true
 }

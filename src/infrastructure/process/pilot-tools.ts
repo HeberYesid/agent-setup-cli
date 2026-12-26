@@ -23,8 +23,9 @@ export function pilotTools(path: string, action: string, updates: readonly strin
     throw Error("Revisa aiTools y devDependencies.");
   const declared = String(pkg.packageManager ?? "").split("@")[0];
   const managers = packageManagers.filter((m) => m.id === declared || m.locks.some((lock) => existsSync(join(root, lock))));
-  const manager = managers[0] ?? packageManagers.find((m) => m.id === "npm");
-  if (!manager || managers.length > 1 || (declared && declared !== manager.id)) throw Error("Gestor incompatible o ambiguo.");
+  const manager = managers[0];
+  if (!manager || managers.length > 1 || (declared && declared !== manager.id))
+    throw Error("Gestor ausente, incompatible o ambiguo. Indica packageManager o conserva un único lockfile.");
   const tools = names.map((name: unknown) => {
     if (typeof name !== "string" || !allowed.includes(name)) throw Error("Herramienta no admitida.");
     const version = (deps as Record<string, unknown>)[name];
