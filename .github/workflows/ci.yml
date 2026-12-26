@@ -52,6 +52,9 @@ jobs:
       - name: Run strict typecheck
         run: pnpm run typecheck
 
+      - name: Comprobar metodología
+        run: node --test resources/metodologia/scripts/catalog.test.mjs resources/metodologia/scripts/review-version.test.mjs
+
       - name: Run unit tests
         run: pnpm run test:unit
 

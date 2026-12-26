@@ -389,3 +389,9 @@ En una copia, instala el archivo privado `auto-ai-setup-0.1.0.tgz` como dependen
 Después de migrar el piloto, ejecuta los accesos con `npm run`, `pnpm run` o `bun run`. Los accesos ai:setup y ai:check añaden la comprobación de los destinos seleccionados. ai:update muestra versiones. Con argumentos exactos como `npm run ai:update -- ctx7@0.13.8` propone el comando del gestor y señala cambios mayores sin ejecutarlos. Chrome queda fijado a la versión revisada.
 
 ai:skills:update compara la skill incluida en agent-browser y una candidata de find-docs depositada manualmente en `.local/revision/find-docs/SKILL.md` con las activas. Verifica origen y revisión antes de integrar diferencias. No descarga, sustituye ni activa skills. El ctx7 local se reserva para uso manual. Sigue la política de rutas externas de find-docs.
+
+## Metodología opcional
+
+Usa `auto-ai-setup methodology --path .` para revisar la propuesta en un proyecto sin agentes. Añade por ejemplo `--agents codex,opencode` para compartir un solo bloque de instrucciones. Repite las mismas opciones con `--apply HUELLA` tras aprobar la lista. Para incorporar también Chrome en una copia del piloto usa `mcp --methodology` con los destinos y la ruta en una sola operación.
+
+Lee `.ai/metodologia/README.md` y ejecuta `node .ai/metodologia/verificar.mjs`. Se respetan el catálogo, las guías personalizadas y el historial existentes. El verificador comprueba la estructura y las tareas pendientes. La aprobación humana y la revisión independiente se registran por separado.

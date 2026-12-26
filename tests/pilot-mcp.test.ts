@@ -118,3 +118,28 @@ it("bloquea un escritor del piloto modificado antes de tocar el TOML", async () 
   await expect(pilotMcp(args)).rejects.toThrow(/personalizado/);
   expect(await readFile(toml, "utf8")).toBe(original);
 });
+
+it("instala metodología sin herramientas, conserva el catálogo y agrupa las reglas", async () => {
+  const root = await mkdtemp(join(tmpdir(), "metodologia "));
+  roots.push(root);
+  const args = ["--path", root, "--agents", "codex,opencode"];
+  await writeFile(join(root, "AGENTS.md"), "Manual\n");
+  const catalog = JSON.stringify({ features: [{ id: 1, name: "breve", sdd: false, status: "done" }] });
+  await writeFile(join(root, "feature_list.json"), catalog);
+  const plan = await pilotMcp(args, true);
+  if (!("fingerprint" in plan)) throw Error();
+  expect(await readdir(root)).toHaveLength(2);
+  await pilotMcp([...args, "--apply", plan.fingerprint], true);
+  expect(await readFile(join(root, "feature_list.json"), "utf8")).toBe(catalog);
+  const rules = await readFile(join(root, "AGENTS.md"), "utf8");
+  expect(rules.startsWith("Manual")).toBe(true);
+  expect(rules.match(/metodologia:begin/g)).toHaveLength(1);
+  expect(await pilotMcp(args, true)).toMatchObject({ files: [] });
+  await writeFile(join(root, "AGENTS.md"), rules.replace("Consulta", "Manual"));
+  await expect(pilotMcp(args, true)).rejects.toThrow(/conflicto/);
+});
+it("admite metodología sin agente", async () => {
+  const root = await mkdtemp(join(tmpdir(), "solo "));
+  roots.push(root);
+  expect(await pilotMcp(["--path", root], true)).toMatchObject({ agents: [], status: "pending" });
+});

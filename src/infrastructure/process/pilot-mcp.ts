@@ -1,3 +1,4 @@
+import { methodology } from "./methodology.js";
 import { migrateLegacy } from "./pilot-migration.js";
 import { createHash, randomUUID } from "node:crypto";
 import { realpath } from "node:fs/promises";
@@ -23,18 +24,22 @@ const checkedPath = (path: string) => {
   return checked.value;
 };
 const scriptDigest = "88d6e2e3ee577a0ea7cc930e26c3dcc76297b7d683dc31adac9e97cc49aa0db6";
-export async function pilotMcp(args: readonly string[]) {
+export async function pilotMcp(args: readonly string[], methodOnly = false) {
   const options = new Map<string, string>();
   for (let i = 0; i < args.length; i++) {
     const key = args[i] ?? "";
-    if (!["--path", "--agents", "--apply", "--t3", "--check"].includes(key) || options.has(key))
+    if (!["--path", "--agents", "--apply", "--t3", "--check", "--methodology"].includes(key) || options.has(key))
       throw new Error("Opción MCP inválida o repetida.");
-    const value = key === "--t3" || key === "--check" ? "true" : args[++i];
+    const value = key === "--methodology" || key === "--t3" || key === "--check" ? "true" : args[++i];
     if (!value || value.startsWith("--")) throw new Error("Falta valor para " + key);
     options.set(key, value);
   }
   const requested = options.get("--path");
-  if (!requested || ["--check", "--apply", "--t3"].filter((k) => options.has(k)).length > 1)
+  if (
+    (options.has("--t3") && (methodOnly || options.has("--methodology"))) ||
+    !requested ||
+    ["--check", "--apply", "--t3"].filter((k) => options.has(k)).length > 1
+  )
     throw new Error("Uso: mcp --path <proyecto> [--agents <lista>] [--check | --apply <huella> | --t3]");
   const canonical = asCanonicalPath(await realpath(requested));
   if (!canonical.ok || [...canonical.value].some((char) => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127))
@@ -51,27 +56,6 @@ export async function pilotMcp(args: readonly string[]) {
     inputs.set(path, text === undefined ? null : digest(text));
     return text;
   };
-  const script = await read(launcher);
-  if (!script || digest(script.replaceAll("\r\n", "\n").trim()) !== scriptDigest)
-    throw new Error("El lanzador de Chrome está ausente o difiere del piloto revisado.");
-  const packageText = (await read("package.json")) ?? "{}";
-  const pkg = parseObject(packageText);
-  const deps = pkg.devDependencies;
-  if (typeof deps !== "object" || !deps || !("chrome-devtools-mcp" in deps) || deps["chrome-devtools-mcp"] !== "1.17.0")
-    throw new Error("Se requiere la dependencia local chrome-devtools-mcp 1.17.0 del piloto.");
-  const beforeProfile = await read(profilePath);
-  const saved = beforeProfile === undefined ? undefined : readProfile(beforeProfile);
-  const id = saved?.id ?? importChrome((await read(".mcp.json")) ?? "{}");
-  const local = { command: "node", args: [join(root, launcher)] };
-  if (options.has("--t3")) return { mcpServers: { [id]: local } };
-  const agents = selectedAgents(
-    options
-      .get("--agents")
-      ?.split(",")
-      .map((x) => x.trim()) ?? saved?.agents,
-  );
-  if (saved && saved.agents.some((agent) => !agents.includes(agent)))
-    throw new Error("No se retiran destinos existentes durante la importación.");
   const changes: FileChange[] = [];
   const fileContents = new Map<string, Uint8Array>();
   function propose(path: string, before: string | undefined, after: string) {
@@ -79,46 +63,87 @@ export async function pilotMcp(args: readonly string[]) {
     const operation = "profile:" + path;
     changes.push({
       id: operation,
-      componentId: "mcp.chrome-devtools" as ComponentId,
+      componentId: (methodOnly ? "metodologia" : "mcp.chrome-devtools") as ComponentId,
       destination: checkedPath(path),
       action: before === undefined ? "create" : "modify",
       conflict: "none",
-      reason: "Importar Chrome del piloto",
+      reason: "Configurar el perfil local",
       preview: { kind: "text", content: id, truncated: false },
       ...(before === undefined ? {} : { beforeDigest: digest(before) }),
       afterDigest: digest(after),
     });
     fileContents.set(operation, new TextEncoder().encode(after));
   }
-  const profile = { ...(saved?.data ?? { schemaVersion: 1, tools: ["chrome-devtools-mcp"], mcp: [id] }), agents };
-  if (!saved || agents.length !== saved.agents.length) propose(profilePath, beforeProfile, JSON.stringify(profile, null, 2) + "\n");
-  for (const agent of agents) {
-    const target = pilotTargets[agent];
-    if (!target) throw new Error("Destino no disponible para Chrome: " + agent);
-    if (agent === "opencode" && (await read("opencode.jsonc")) !== undefined)
-      throw new Error("Revisa opencode.jsonc antes de crear opencode.json.");
-    const before = await read(target.path);
-    const server = { id, command: "node", args: agent === "codex" ? local.args : [launcher], startupTimeoutSeconds: 60 };
-    const after = target.render({ path: checkedPath(target.path), format: "json", text: before ?? "" }, server);
-    propose(target.path, before, after);
-  }
-  await migrateLegacy(read, propose);
-  if ((await read("scripts/mcp-sync.mjs")) !== undefined) {
-    const engine = (deps as Record<string, unknown>)["auto-ai-setup"];
-    if (typeof engine !== "string" || !/^(?:0\.1\.0|file:(?:.*[/\\])?auto-ai-setup-0\.1\.0\.tgz)$/.test(engine))
-      throw Error("Instala primero auto-ai-setup 0.1.0 desde el paquete privado.");
-    const scripts = pkg.scripts;
-    if (scripts && typeof scripts === "object" && "ai:update" in scripts) {
-      const previous = "pnpm update --latest --save-exact agent-browser chrome-devtools-mcp ctx7 supabase vercel";
-      if (scripts["ai:update"] === previous) {
-        scripts["ai:update"] = "node scripts/ai.mjs update";
-        propose("package.json", packageText, JSON.stringify(pkg, null, 2) + "\n");
-      } else if (scripts["ai:update"] !== "node scripts/ai.mjs update") throw Error("Revisa el acceso personalizado ai:update.");
+  const explicit = options
+    .get("--agents")
+    ?.split(",")
+    .map((x) => x.trim());
+  let agents = explicit ? selectedAgents(explicit) : [];
+  let id = "metodologia";
+  if (!methodOnly) {
+    const script = await read(launcher);
+    if (!script || digest(script.replaceAll("\r\n", "\n").trim()) !== scriptDigest)
+      throw new Error("El lanzador de Chrome está ausente o difiere del piloto revisado.");
+    const packageText = (await read("package.json")) ?? "{}";
+    const pkg = parseObject(packageText);
+    const deps = pkg.devDependencies;
+    if (typeof deps !== "object" || !deps || !("chrome-devtools-mcp" in deps) || deps["chrome-devtools-mcp"] !== "1.17.0")
+      throw new Error("Se requiere la dependencia local chrome-devtools-mcp 1.17.0 del piloto.");
+    const beforeProfile = await read(profilePath);
+    const saved = beforeProfile === undefined ? undefined : readProfile(beforeProfile);
+    id = saved?.id ?? importChrome((await read(".mcp.json")) ?? "{}");
+    const local = { command: "node", args: [join(root, launcher)] };
+    if (options.has("--t3")) return { mcpServers: { [id]: local } };
+    agents = selectedAgents(explicit ?? saved?.agents);
+    if (saved && saved.agents.some((agent) => !agents.includes(agent)))
+      throw new Error("No se retiran destinos existentes durante la importación.");
+    const profile = { ...(saved?.data ?? { schemaVersion: 1, tools: ["chrome-devtools-mcp"], mcp: [id] }), agents };
+    if (!saved || agents.length !== saved.agents.length) propose(profilePath, beforeProfile, JSON.stringify(profile, null, 2) + "\n");
+    for (const agent of agents) {
+      const target = pilotTargets[agent];
+      if (!target) throw new Error("Destino no disponible para Chrome: " + agent);
+      if (agent === "opencode" && (await read("opencode.jsonc")) !== undefined)
+        throw new Error("Revisa opencode.jsonc antes de crear opencode.json.");
+      const before = await read(target.path);
+      const server = { id, command: "node", args: agent === "codex" ? local.args : [launcher], startupTimeoutSeconds: 60 };
+      const after = target.render({ path: checkedPath(target.path), format: "json", text: before ?? "" }, server);
+      propose(target.path, before, after);
     }
+    await migrateLegacy(read, propose);
+    if ((await read("scripts/mcp-sync.mjs")) !== undefined) {
+      const engine = (deps as Record<string, unknown>)["auto-ai-setup"];
+      if (typeof engine !== "string" || !/^(?:0\.1\.0|file:(?:.*[/\\])?auto-ai-setup-0\.1\.0\.tgz)$/.test(engine))
+        throw Error("Instala primero auto-ai-setup 0.1.0 desde el paquete privado.");
+      const scripts = pkg.scripts;
+      if (scripts && typeof scripts === "object" && "ai:update" in scripts) {
+        const previous = "pnpm update --latest --save-exact agent-browser chrome-devtools-mcp ctx7 supabase vercel";
+        if (scripts["ai:update"] === previous) {
+          scripts["ai:update"] = "node scripts/ai.mjs update";
+          propose("package.json", packageText, JSON.stringify(pkg, null, 2) + "\n");
+        } else if (scripts["ai:update"] !== "node scripts/ai.mjs update") throw Error("Revisa el acceso personalizado ai:update.");
+      }
+    }
+  }
+  if (methodOnly || options.has("--methodology")) {
+    await methodology(
+      agents,
+      async (path) => {
+        const pending = fileContents.get("profile:" + path);
+        return pending ? new TextDecoder().decode(pending) : read(path);
+      },
+      (path, before, after) => {
+        const i = changes.findIndex((c) => c.destination === path);
+        if (i >= 0) {
+          const change = changes[i]!;
+          changes[i] = { ...change, afterDigest: digest(after) };
+          fileContents.set(change.id, new TextEncoder().encode(after));
+        } else propose(path, before, after);
+      },
+    );
   }
   const files = changes.map(({ destination, action }) => ({ destination, action }));
   const fingerprint = digest(JSON.stringify({ root, agents, id, inputs: [...inputs], changes }));
-  const preview = { agents, server: id, launcher, files, fingerprint };
+  const preview = { agents, ...(methodOnly ? {} : { server: id, launcher }), files, fingerprint };
   if (!options.has("--apply")) return { ...preview, status: files.length ? "pending" : "current" };
   if (options.get("--apply") !== fingerprint) throw new Error("La vista previa cambió. Revisa el plan de nuevo.");
   if (!files.length) return { ...preview, status: "current" };

@@ -191,9 +191,9 @@ export const runNodeCli = async (args: readonly string[] = process.argv.slice(2)
     }
     return;
   }
-  if (args[0] === "mcp") {
+  if (args[0] === "mcp" || args[0] === "methodology") {
     try {
-      const result = await pilotMcp(args.slice(1));
+      const result = await pilotMcp(args.slice(1), args[0] === "methodology");
       stdout.write(JSON.stringify(result) + "\n");
       process.exitCode = args.includes("--check") && "status" in result && result.status === "pending" ? 1 : 0;
     } catch (error) {
