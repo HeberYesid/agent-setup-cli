@@ -24,6 +24,7 @@ La gestión externa de Skills pasa por [autoskills-gateway.ts](src/infrastructur
 La [sintaxis compartida](src/cli/subcommand-usage.ts) alimenta la ayuda y los errores de uso. Los subcomandos tienen opciones y códigos de salida propios.
 
 - [pilot-mcp.ts](src/infrastructure/process/pilot-mcp.ts) prepara las propuestas de `mcp` y `methodology`. Recalcula la huella al recibir `--apply` y usa el mismo motor transaccional que la sesión principal.
+- [profiles.ts](src/infrastructure/process/profiles.ts) valida las preferencias al guardarlas y al volver a leerlas. Convierte la selección en argumentos para la sesión o la metodología. Las exclusiones se aplican al catálogo antes de evaluar la compatibilidad. Las [pruebas de perfiles](tests/profiles.test.ts) usan una carpeta temporal.
 - [methodology.ts](src/infrastructure/process/methodology.ts) selecciona los [recursos de metodología](resources/metodologia/) y los destinos de las instrucciones. Si añades una plantilla, revisa también la lista de recursos.
 - [pilot-tools.ts](src/infrastructure/process/pilot-tools.ts) compara versiones y Skills locales. [pilot-migration.ts](src/infrastructure/process/pilot-migration.ts) contiene las sustituciones reconocidas para los scripts del piloto.
 
