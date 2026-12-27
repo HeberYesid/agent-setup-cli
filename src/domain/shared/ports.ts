@@ -38,7 +38,18 @@ export interface AgentSelectionView {
   readonly detected: readonly import("../agent/models.js").AgentId[];
 }
 
+export class EditSetup extends Error {}
 export interface UserInteraction {
+  startSetup?(
+    root: CanonicalPath,
+    input: SessionInput,
+    saved: boolean,
+    agents: SessionInput["agents"],
+    components: SessionInput["components"],
+  ): Promise<"agents" | "components" | "check" | "exit" | "setup">;
+  showCatalog?(choices: readonly import("../planning/models.js").ComponentDefinition[]): void;
+  showSelection?(names: readonly string[]): void;
+  showCheck?(plan: import("../planning/models.js").ChangePlan): Promise<void>;
   chooseTarget(initial?: string): Promise<string>;
   resolveStack(conflicts: readonly import("../project/models.js").StackConflict[]): Promise<ConfirmedStack>;
   /** Optional selection-only resolver; the orchestrator confirms the full stack. */

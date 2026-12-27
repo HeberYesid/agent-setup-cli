@@ -58,14 +58,19 @@ export const prepareSessionPlan = async (context: PlanningContext, dependencies:
     })),
   ];
   const recommendations = recommendClis(stack);
-  const mode = await ui.chooseMode(input.mode);
+
   const excluded = new Set(dependencies.excludedComponents);
-  const requested = input.components ?? profile?.components?.filter((id) => !excluded.has(id));
-  const view = createComponentSelectionView(
-    definitions.filter(({ id }) => !excluded.has(id)),
-    { stack, cliRecommendations: recommendations, ...(catalog === undefined ? {} : { catalog }) },
-    mode === "manual" || requested !== undefined,
-  );
+  const available = definitions.filter(({ id }) => !excluded.has(id));
+  const contextView = { stack, cliRecommendations: recommendations, ...(catalog === undefined ? {} : { catalog }) };
+  if (ui.showCatalog)
+    ui.showCatalog(
+      createComponentSelectionView(available, contextView, false)
+        .components.map((c) => c.definition)
+        .filter((d) => !agents || agents.some((agent) => agentSupports(agent, d.type))),
+    );
+  const mode = await ui.chooseMode(input.mode);
+  const requested = input.components ?? (mode === "manual" ? undefined : profile?.components?.filter((id) => !excluded.has(id)));
+  const view = createComponentSelectionView(available, contextView, mode === "manual" || requested !== undefined);
   const selections = await selectComponents(view, mode, ui, warnings, requested);
   const pilotChrome = snapshot !== undefined && profile !== undefined && (await reservesPilotChrome(snapshot, profile));
   const compatible = selections.filter(({ definition }) => {
@@ -77,6 +82,7 @@ export const prepareSessionPlan = async (context: PlanningContext, dependencies:
     if (agents.length > 0 && requested?.includes(definition.id)) warnings.push(`No selected agent supports ${definition.id}`);
     return false;
   });
+  ui.showSelection?.(compatible.map((c) => c.definition.name));
   const selectedIds = componentIds(requested ?? compatible.map(({ definition }) => definition.id));
   const projection =
     compatible.length === 0

@@ -1,3 +1,4 @@
+import { EditSetup } from "../../domain/shared/ports.js";
 import { createExecutionSummary } from "../../domain/observability/transaction-summary.js";
 import { randomUUID } from "node:crypto";
 import type {
@@ -253,7 +254,15 @@ export class SessionOrchestrator implements SessionOrchestratorPort {
     try {
       const stack = await confirmStack(analysis, ui);
       const profile = snapshot && (await readProjectSelection(snapshot));
-      const agents = await this.resolveAgents(root, input, ui, profile);
+      const action = await ui.startSetup?.(root, input, profile?.before !== undefined, profile?.agents, profile?.components);
+      if (action === "exit") return baseSummary(runId, "cancelled", 0);
+      const options =
+        action === "check" || action === "agents"
+          ? { ...input, mode: "auto" as const }
+          : action === "components"
+            ? { ...input, mode: "manual" as const }
+            : input;
+      const agents = await this.resolveAgents(root, options, ui, action === "agents" ? undefined : profile);
       if (agents !== undefined) render("info", "project", "Agents selected", { agents });
       const warnings: string[] = [];
       if (agents?.length === 0) {
@@ -263,13 +272,15 @@ export class SessionOrchestrator implements SessionOrchestratorPort {
       }
 
       const catalogContext =
-        input.planRequest === undefined && input.components === undefined ? await this.loadCatalog(root, ui, render) : undefined;
+        (!action || action === "setup") && input.planRequest === undefined && input.components === undefined
+          ? await this.loadCatalog(root, ui, render)
+          : undefined;
       warnings.push(...(catalogContext?.warnings ?? []));
       const prepared = await prepareSessionPlan(
         {
           root,
           runId,
-          input,
+          input: options,
           stack,
           agents,
           profile,
@@ -283,9 +294,21 @@ export class SessionOrchestrator implements SessionOrchestratorPort {
       );
       if (prepared === undefined) return this.finish(withAnalysis({ ...baseSummary(runId, "success", 0), warnings }, analysis), render);
 
+      if (
+        action === "check" ||
+        (ui.showCheck &&
+          !prepared.omittedWork &&
+          !prepared.plan.externalOperations.length &&
+          prepared.plan.fileChanges.every((c) => c.action === "preserve" && c.conflict === "none"))
+      ) {
+        for (const warning of warnings) if (warning !== "Skipped autoskills") render("warn", "plan", warning, { warnings: [warning] });
+        await ui.showCheck?.(prepared.plan);
+        return baseSummary(runId, "success", 0);
+      }
       const summary = await this.reviewAndApply(input, prepared, agents ?? [], warnings, ui, render, snapshot, catalogContext);
       return this.finish(withAnalysis(summary, analysis), render);
     } catch (cause) {
+      if (cause instanceof EditSetup) return this.run(input, ui);
       const failure =
         input.planRequest === undefined ? interactionFailure(runId, cause) : baseSummary(runId, "invalid-input", 2, [messageOf(cause)]);
       return this.finish(withAnalysis(failure, analysis), render);
