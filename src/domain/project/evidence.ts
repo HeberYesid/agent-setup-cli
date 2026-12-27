@@ -53,7 +53,7 @@ export const parseRecognizedEvidence = (
     return ok({ path, format, source: source.slice(), location: "1:1", validSyntax: true, validSchema: true });
   }
   const text = new TextDecoder("utf-8", { fatal: false }).decode(source);
-  const syntax = validateSyntax(text, format);
+  const syntax = validateSyntax(text, format, filename);
   if (!syntax.ok) return invalid(path, syntax.error.location, syntax.error.message);
   const schema = validateSchema(text, path, format);
   if (!schema.ok) return invalid(path, schema.error.location, schema.error.message, "INVALID_SCHEMA");
@@ -79,7 +79,12 @@ const invalid = (
     recoverability: "none",
   });
 
-const validateSyntax = (text: string, format: EvidenceFormat): Result<void, ParseFailure> => {
+const validateSyntax = (text: string, format: EvidenceFormat, filename?: string): Result<void, ParseFailure> => {
+  // Read dependency declarations as text without evaluating Ruby or treating pip syntax as YAML.
+  if (format === "lockfile" && (filename === "requirements.txt" || filename === "gemfile")) {
+    if (text.includes("\0")) return err({ location: locationAt(text, text.indexOf("\0")), message: "Contenido binario" });
+    return ok(undefined);
+  }
   if (format === "json") {
     try {
       JSON.parse(text) as unknown;

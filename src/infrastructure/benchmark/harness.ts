@@ -35,6 +35,7 @@ export interface BenchmarkEnvironment {
   readonly command?: string;
   readonly commit?: string;
   readonly profile?: MachineProfile;
+  readonly prepareCold?: () => Promise<void>;
   readonly sampleRss?: () => number;
 }
 
@@ -44,14 +45,17 @@ export const runBenchmark = async (
   environment: BenchmarkEnvironment = {},
 ): Promise<BenchmarkReport> => {
   const runs = normalizeRuns(options.runs);
-  const cache: CacheState = options.cache ?? "warm";
+  const cache: CacheState = options.cache === "cold" && !environment.prepareCold ? "unknown" : (options.cache ?? "warm");
   const command = options.command ?? process.argv.join(" ");
   const benchmarkId = options.benchmarkId ?? `stack-scan-${fixture.manifest.id}`;
   const profile = environment.profile ?? (await collectMachineProfile(fixture.root));
   const sampleRss = environment.sampleRss ?? (() => process.memoryUsage().rss);
   const measurements: BenchmarkRun[] = [];
-  for (let index = 0; index < runs; index += 1) {
-    measurements.push(await measureRun(fixture.root, index + 1, cache, sampleRss));
+  if (cache === "unknown" && options.gate) throw new Error("Controlled gate requires verified cache preparation");
+  for (let index = cache === "warm" ? -1 : 0; index < runs; index += 1) {
+    if (cache === "cold") await environment.prepareCold?.();
+    const measurement = await measureRun(fixture, index + 1, cache, sampleRss);
+    if (index >= 0) measurements.push(measurement);
   }
   const statistics = summarize(measurements);
   const gate = evaluateGate(measurements, statistics, options.gate === true);
@@ -76,7 +80,8 @@ export const assertControlledGate = (report: BenchmarkReport): void => {
   if (report.gate.mode === "controlled" && report.gate.passed !== true) throw new Error(`Benchmark gate failed: ${report.gate.reason}`);
 };
 
-const measureRun = async (root: CanonicalPath, run: number, cache: CacheState, sampleRss: () => number): Promise<BenchmarkRun> => {
+const measureRun = async (fixture: LoadedFixture, run: number, cache: CacheState, sampleRss: () => number): Promise<BenchmarkRun> => {
+  const { root, manifest } = fixture;
   let peakRssBytes = sampleRss();
   const timer = setInterval(() => {
     peakRssBytes = Math.max(peakRssBytes, sampleRss());
@@ -96,13 +101,9 @@ const measureRun = async (root: CanonicalPath, run: number, cache: CacheState, s
     const claims: DetectionClaim[] = [];
     for (const descriptor of scan.descriptors) {
       if (!isRecognizedEvidencePath(descriptor.path)) continue;
-      try {
-        const evidence = parseRecognizedEvidence(descriptor.path, await readFile(join(root, descriptor.path)));
-        if (!evidence.ok) continue;
-        for (const detector of registry.find(descriptor.path)) claims.push(...detector.detect(evidence.value));
-      } catch {
-        // An unreadable optional evidence file does not stop the local benchmark.
-      }
+      const evidence = parseRecognizedEvidence(descriptor.path, await readFile(join(root, descriptor.path)));
+      if (!evidence.ok) throw new Error(evidence.error.message);
+      for (const detector of registry.find(descriptor.path)) claims.push(...detector.detect(evidence.value));
     }
     const analysis = aggregateDetections(claims, {
       analyzedFileCount: scan.summary.files,
@@ -110,11 +111,19 @@ const measureRun = async (root: CanonicalPath, run: number, cache: CacheState, s
       elapsedMs: scan.summary.elapsedMs,
     });
     createStackViewModel(analysis);
+    const elapsed = performance.now() - started;
+    if (
+      scan.summary.files !== manifest.fileCount ||
+      scan.summary.bytes !== manifest.expectedBytes ||
+      (manifest.files.includes("package.json") && !analysis.items.some((item) => item.id === "framework.react")) ||
+      (manifest.files.some((path) => path.endsWith(".ts")) && !analysis.items.some((item) => item.id === "typescript"))
+    )
+      throw new Error("Incomplete benchmark scan or missing expected stack");
     peakRssBytes = Math.max(peakRssBytes, sampleRss());
     return {
       run,
       cache,
-      scanToStackMs: Math.max(0, performance.now() - started),
+      scanToStackMs: Math.max(0, elapsed),
       peakRssBytes,
       analyzedFileCount: scan.summary.files,
       analyzedBytes: scan.summary.bytes,

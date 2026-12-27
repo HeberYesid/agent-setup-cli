@@ -102,7 +102,7 @@ const languageDetector = (
     const path = file.path.toLowerCase();
     if (id === "typescript" && path.split("/").pop() === "package.json" && !hasDependency(json(file) ?? {}, ["typescript"])) return [];
     const extension = path.includes(".") ? `.${path.split(".").pop() ?? ""}` : "";
-    if (!extensions.includes(extension) && !files.some((entry) => entry.pattern === path.split("/").pop())) return [];
+    if (!extensions.includes(extension) && !files.some((entry) => entry.pattern.toLowerCase() === path.split("/").pop())) return [];
     return [
       claim("language", id, displayName, file.format === "source-extension" ? "derived" : "explicit", file, file.path, `language.${id}`),
     ];
@@ -138,7 +138,18 @@ const textDetector = (
   acceptedFiles: files,
   detect: (file) => {
     if (!valid(file)) return [];
-    const found = hasTextDependency(text(file), names);
+    const filename = file.path.split("/").pop()?.toLowerCase();
+    const source = text(file);
+    let found: string | undefined;
+    if (filename === "requirements.txt") {
+      found = names.find((name) => new RegExp("^[ \\t]*" + escapeRegExp(name) + "(?=$|[ \\t\\[=<>!~;@])", "imu").test(source));
+    } else if (filename === "gemfile") {
+      found = names.find((name) =>
+        new RegExp("^[ \\t]*gem(?:[ \\t]+|[ \\t]*\\([ \\t]*)([\"'])" + escapeRegExp(name) + "\\1", "mu").test(source),
+      );
+    } else {
+      found = hasTextDependency(source, names);
+    }
     return found === undefined ? [] : [claim(category, id, displayName, "explicit", file, `${found}=present`, id)];
   },
 });

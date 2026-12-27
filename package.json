@@ -45,6 +45,9 @@
     "PROCEDENCIA.md"
   ],
   "scripts": {
+    "bench:quality": "node benchmarks/quality/run.mjs",
+    "bench:perf": "node benchmarks/quality/perf.mjs",
+    "bench:test": "node --test benchmarks/quality/score.test.mjs",
     "format": "pnpm exec prettier --write \"src/**/*.ts\" \"tests/**/*.ts\" \"scripts/**/*.mjs\" \".github/**/*.yml\" \"*.{js,json,jsonc,md,yml,yaml}\"",
     "format:check": "pnpm exec prettier --check \"src/**/*.ts\" \"tests/**/*.ts\" \"scripts/**/*.mjs\" \".github/**/*.yml\" \"*.{js,json,jsonc,md,yml,yaml}\"",
     "lint": "pnpm exec eslint . --max-warnings 0",

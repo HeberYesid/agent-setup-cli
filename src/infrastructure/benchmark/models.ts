@@ -8,7 +8,7 @@ export const DEFAULT_BENCHMARK_RUNS = 10;
 export const RSS_LIMIT_BYTES = 512 * 1024 * 1024;
 export const TIME_LIMIT_MS = 10_000;
 
-export type CacheState = "cold" | "warm";
+export type CacheState = "cold" | "warm" | "unknown";
 
 export interface FixtureSpec {
   readonly schemaVersion: typeof FIXTURE_SCHEMA_VERSION;
