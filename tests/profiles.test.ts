@@ -50,6 +50,7 @@ describe("perfiles reutilizables", () => {
         "codex",
         "--components",
         "rule.project-safety,mcp.context7",
+        "--methodology",
       ],
     });
     expect(await run("apply", "backend", "--methodology", "--apply", "abc")).toEqual({

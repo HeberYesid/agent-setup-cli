@@ -1,6 +1,9 @@
 import { recommendClis } from "../../domain/catalog/recommendations.js";
 import {
   agentSupports,
+  asSafeProjectPath,
+  type ComponentId,
+  type FileChange,
   createComponentSelectionView,
   digestConfirmedItems,
   resolveStackConflicts,
@@ -117,7 +120,13 @@ export const prepareSessionPlan = async (context: PlanningContext, dependencies:
   warnings.push(...(projected?.warnings ?? []).map((warning) => warning.message));
 
   const fileContents = new Map(projected?.fileContents);
-  const changes = [...(await bindFileChanges(projected?.fileChanges ?? [], snapshot, fileContents, input.planRequest !== undefined))];
+  const proposed = [...(projected?.fileChanges ?? [])];
+  const methodology = input.methodology ?? (ui.includeMethodology || profile?.data.manageMethodology === true);
+  if (methodology) {
+    if (!snapshot || !dependencies.methodology) throw Error("Methodology requires a project filesystem");
+    await appendMethodology(dependencies.methodology, snapshot, agents ?? [], proposed, fileContents);
+  }
+  const changes = [...(await bindFileChanges(proposed, snapshot, fileContents, input.planRequest !== undefined))];
   const openCode = changes.findIndex((change) => change.destination === "opencode.json");
   if (snapshot !== undefined && openCode !== -1 && (await snapshot.exists("opencode.jsonc" as SafeProjectPath))) {
     const change = changes[openCode]!;
@@ -131,8 +140,13 @@ export const prepareSessionPlan = async (context: PlanningContext, dependencies:
     };
     warnings.push(changes[openCode].reason);
   }
-  if (profile !== undefined && agents !== undefined && agents.length > 0 && (selectedIds.length > 0 || profile.before !== undefined)) {
-    const update = proposeProjectSelection(profile, agents, selectedIds);
+  if (
+    profile !== undefined &&
+    agents !== undefined &&
+    agents.length > 0 &&
+    (methodology || selectedIds.length > 0 || profile.before !== undefined)
+  ) {
+    const update = proposeProjectSelection(profile, agents, selectedIds, methodology || input.methodology);
     if (update !== undefined) {
       changes.push(update.change);
       fileContents.set(update.change.id, update.bytes);
@@ -155,6 +169,52 @@ export const prepareSessionPlan = async (context: PlanningContext, dependencies:
   if (!built.ok) throw new Error(built.error.message);
   return { plan: built.value, fileContents, selectedIds, omittedWork: (projected?.warnings.length ?? 0) > 0 };
 };
+
+async function appendMethodology(
+  generate: NonNullable<SessionDependencies["methodology"]>,
+  snapshot: PlanningFileSnapshot,
+  agents: readonly AgentId[],
+  changes: FileChange[],
+  contents: Map<string, Uint8Array>,
+) {
+  const decode = (bytes: Uint8Array) => new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+  const destination = (path: string) => {
+    const safe = asSafeProjectPath(path);
+    if (!safe.ok) throw Error("Invalid methodology destination");
+    return safe.value;
+  };
+  await generate(
+    [...agents],
+    async (path) => {
+      const target = destination(path);
+      const existing = changes.find((c) => c.destination === target);
+      if (existing) {
+        if (existing.conflict !== "none") throw Error("Resolve instruction conflict before adding methodology: " + path);
+        const bytes = contents.get(existing.id);
+        if (bytes) return decode(bytes);
+      }
+      return (await snapshot.exists(target)) ? decode(await snapshot.read(target)) : undefined;
+    },
+    (path, before, after) => {
+      if (before === after) return;
+      const index = changes.findIndex((c) => c.destination === path);
+      const previous = changes[index];
+      const id = previous?.id ?? "methodology:" + path;
+      const change: FileChange = {
+        id,
+        componentId: previous?.componentId ?? ("metodologia" as ComponentId),
+        destination: destination(path),
+        action: before === undefined ? "create" : "modify",
+        conflict: "none",
+        reason: "Include project methodology",
+        preview: { kind: "text", content: "Project methodology: " + path, truncated: true },
+      };
+      if (index < 0) changes.push(change);
+      else changes[index] = change;
+      contents.set(id, new TextEncoder().encode(after));
+    },
+  );
+}
 
 const selectComponents = async (
   view: ReturnType<typeof createComponentSelectionView>,

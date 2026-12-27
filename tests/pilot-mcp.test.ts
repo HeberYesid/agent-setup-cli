@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { it, expect, afterEach } from "vitest";
 import { pilotMcp } from "../src/infrastructure/process/pilot-mcp.js";
+import { migrateLegacy } from "../src/infrastructure/process/pilot-migration.js";
 import { launcher, profilePath } from "../src/infrastructure/agent/pilot-profile.js";
 
 const roots: string[] = [];
@@ -199,6 +200,7 @@ it("rechaza opciones incompatibles y configuraciones no reconocidas", async () =
   await rm(join(root, "opencode.json"));
   const plan = await preview([...args, "--methodology"]);
   await pilotMcp([...args, "--methodology", "--apply", plan.fingerprint]);
+  expect(JSON.parse(await readFile(join(root, profilePath), "utf8"))).toMatchObject({ manageMethodology: true });
   await expect(pilotMcp(["--path", root, "--agents", "codex"])).rejects.toThrow(/remove/);
   const next = await preview(args);
   expect(await pilotMcp([...args, "--apply", next.fingerprint])).toMatchObject({ status: "current" });
@@ -226,4 +228,17 @@ it("rechaza señales incompatibles en la raíz de un monorepo sin modificar el c
   expect([...(await readFile(join(root, "bun.lockb")))]).toEqual([255, 254]);
   expect(await readFile(toml, "utf8")).toBe(original);
   expect(await readdir(root)).not.toContain(".ai");
+});
+
+it("adds missing setup resources only for the original pilot and preserves custom instructions", async () => {
+  const planned = new Map<string, string>();
+  const read = async (path: string) => (path === "AGENTS.md" ? "Local notes" : undefined);
+  const propose = (path: string, _before: string | undefined, after: string) => {
+    planned.set(path, after);
+  };
+  await migrateLegacy(read, propose);
+  expect(planned.size).toBe(0);
+  await migrateLegacy(read, propose, true);
+  expect([...planned.keys()].sort()).toEqual([".agents/skills/setup-project/SKILL.md", "scripts/mcp-sync.mjs", "test/mcp.test.mjs"]);
+  expect(planned.get(".agents/skills/setup-project/SKILL.md")).toContain(".ai/project.json");
 });

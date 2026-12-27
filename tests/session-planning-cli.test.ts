@@ -227,3 +227,18 @@ describe("planes locales y sincronización", () => {
     expect(await invoke("sync", "--path", root, "--check")).toMatchObject({ code: 1, doc: { pending: true } });
   });
 });
+
+it("combines workflow and rules with a single persistent approval", async () => {
+  const root = await project();
+  const args = ["--json", "--path", root, "--agents", "codex,opencode", "--components", "rule.project-safety", "--methodology"];
+  const plan = await invoke("diff", ...args);
+  expect(plan.doc?.changes?.filter((c) => c.destination === "AGENTS.md")).toHaveLength(1);
+  expect(await readdir(root)).toEqual([]);
+  expect((await invoke("sync", ...args, "--apply", plan.doc!.fingerprint!)).code).toBe(0);
+  const rules = await readFile(join(root, "AGENTS.md"), "utf8");
+  expect(rules).toContain("metodologia");
+  expect(rules).toContain("project-safety");
+  expect((await invoke("sync", "--path", root, "--check", "--json")).code).toBe(0);
+  await writeFile(join(root, ".ai/metodologia/verificar.mjs"), "custom");
+  expect((await invoke("sync", "--path", root, "--check", "--json")).code).not.toBe(0);
+});

@@ -65,6 +65,11 @@ export interface SessionDependencies {
   readonly componentDefinitions?: readonly ComponentDefinition[];
   readonly excludedComponents?: readonly string[];
   readonly projectComponents?: (root: CanonicalPath) => Promise<readonly ComponentDefinition[]>;
+  readonly methodology?: (
+    agents: AgentId[],
+    read: (path: string) => Promise<string | undefined>,
+    propose: (path: string, before: string | undefined, after: string) => void,
+  ) => Promise<void>;
   readonly planningFileSystem?: (root: CanonicalPath) => ConstructorParameters<typeof PlanningFileSnapshot>[0];
   readonly projectionFactory: (
     root: CanonicalPath,
@@ -254,14 +259,23 @@ export class SessionOrchestrator implements SessionOrchestratorPort {
     try {
       const stack = await confirmStack(analysis, ui);
       const profile = snapshot && (await readProjectSelection(snapshot));
-      const action = await ui.startSetup?.(root, input, profile?.before !== undefined, profile?.agents, profile?.components);
+      const action = await ui.startSetup?.(
+        root,
+        input,
+        profile?.before !== undefined,
+        profile?.agents,
+        profile?.components,
+        profile?.data.manageMethodology === true,
+      );
       if (action === "exit") return baseSummary(runId, "cancelled", 0);
       const options =
-        action === "check" || action === "agents"
-          ? { ...input, mode: "auto" as const }
-          : action === "components"
-            ? { ...input, mode: "manual" as const }
-            : input;
+        action === "methodology"
+          ? { ...input, mode: "auto" as const, methodology: profile?.data.manageMethodology !== true }
+          : action === "check" || action === "agents"
+            ? { ...input, mode: "auto" as const }
+            : action === "components"
+              ? { ...input, mode: "manual" as const }
+              : input;
       const agents = await this.resolveAgents(root, options, ui, action === "agents" ? undefined : profile);
       if (agents !== undefined) render("info", "project", "Agents selected", { agents });
       const warnings: string[] = [];

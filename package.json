@@ -11,13 +11,13 @@
     "project-setup",
     "typescript"
   ],
-  "homepage": "https://github.com/HeberYesid/auto-ai-setup#readme",
+  "homepage": "https://github.com/HeberYesid/auto-ai-setup-unificado#readme",
   "bugs": {
-    "url": "https://github.com/HeberYesid/auto-ai-setup/issues"
+    "url": "https://github.com/HeberYesid/auto-ai-setup-unificado/issues"
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/HeberYesid/auto-ai-setup.git"
+    "url": "git+https://github.com/HeberYesid/auto-ai-setup-unificado.git"
   },
   "license": "SEE LICENSE IN PROCEDENCIA.md",
   "author": "Heber Yesid <heberyesiddazatoloza@gmail.com>",

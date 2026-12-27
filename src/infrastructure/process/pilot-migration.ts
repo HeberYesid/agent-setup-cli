@@ -75,7 +75,7 @@ test('la configuración está sincronizada', async()=>{
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {spawnSync} from 'node:child_process'
-import {readFileSync} from 'node:fs'
+import {existsSync,readFileSync} from 'node:fs'
 import {resolve, sep} from 'node:path'
 const {mcpServers}=await pilotMcp(['--path',process.cwd(),'--t3'])
 const read = p => readFileSync(p,'utf8')
@@ -102,7 +102,8 @@ test('Chrome DevTools MCP responde y anuncia sus herramientas',()=>{
   assert.ok(replies.find(x=>x.id===2)?.result?.tools.some(t=>t.name==='take_snapshot'))
 })
 
-test('pnpm usa el almacén del piloto incluso fuera de setup',{skip:!read('package.json').includes('pnpm@')},()=>{
+const localStore=existsSync('pnpm-workspace.yaml') && read('pnpm-workspace.yaml').split(/\\r?\\n/).includes('storeDir: .local/store')
+test('pnpm usa el almacén del piloto incluso fuera de setup',{skip:!localStore || !read('package.json').includes('pnpm@')},()=>{
   const p=process.platform==='win32'
     ? spawnSync('cmd.exe',['/d','/c','pnpm.cmd store path'],{encoding:'utf8'})
     : spawnSync('pnpm',['store','path'],{encoding:'utf8'})
@@ -118,16 +119,30 @@ test('skills originales de Context7 y Agent Browser',()=>{
 `,
   ],
 };
+const earlyHashes: Record<string, string> = {
+  "AGENTS.md": "8a44b7f9f11cf55f6447a9e451d8916b40ddb8bbdaacc2aa9bcb37a11d902453",
+  "scripts/ai.mjs": "22f8d2223875f6403ac1012cb0b34905dc508735621e81248d18906159a175e7",
+  "test/piloto.test.mjs": "dff51414ab9e7e8d334694da876a5ea6bf491562e3836c7dd5bccfb5ae74689b",
+};
 export async function migrateLegacy(
   read: (path: string) => Promise<string | undefined>,
   propose: (path: string, before: string | undefined, after: string) => void,
+  early = false,
 ) {
   const sync = await read("scripts/mcp-sync.mjs");
-  if (sync === undefined) return;
+  if (sync === undefined && !early) return;
   for (const [path, [known, after]] of Object.entries(replacements)) {
     const before = await read(path);
+    if (
+      early &&
+      before === undefined &&
+      ["scripts/mcp-sync.mjs", ".agents/skills/setup-project/SKILL.md", "test/mcp.test.mjs"].includes(path)
+    )
+      propose(path, before, after);
     if (before === undefined || before.replaceAll("\r\n", "\n") === after) continue;
-    if (createHash("sha256").update(before.replaceAll("\r\n", "\n").trim()).digest("hex") !== known) {
+    const hash = createHash("sha256").update(before.replaceAll("\r\n", "\n").trim()).digest("hex");
+    const previousTest = path === "test/piloto.test.mjs" && hash === "c388ec54cce8cbac2eada96743798acd2c9eff000ba6f0da8d40da2072661b61";
+    if (!previousTest && hash !== ((early && earlyHashes[path]) || known)) {
       if (path === "AGENTS.md") continue;
       throw new Error("Review custom file before migration: " + path);
     }

@@ -115,7 +115,17 @@ export async function profileCommand(
   }
   const components = typeof profile.components === "string" ? [] : ["--components", profile.components.join(",")];
   return {
-    invocation: ["--path", target, "--mode", "auto", "--json", ...agents, ...components, ...approval],
+    invocation: [
+      "--path",
+      target,
+      "--mode",
+      "auto",
+      "--json",
+      ...agents,
+      ...components,
+      ...(profile.methodology ? ["--methodology"] : []),
+      ...approval,
+    ],
     ...(profile.exclude.length ? { exclude: profile.exclude } : {}),
   };
 }

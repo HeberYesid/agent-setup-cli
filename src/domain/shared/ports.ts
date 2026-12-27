@@ -17,6 +17,7 @@ export interface SessionOrchestratorPort {
 }
 
 export interface SessionInput {
+  readonly methodology?: boolean;
   readonly targetPath?: string;
   readonly mode?: string;
   readonly verbose: boolean;
@@ -40,13 +41,15 @@ export interface AgentSelectionView {
 
 export class EditSetup extends Error {}
 export interface UserInteraction {
+  readonly includeMethodology?: boolean;
   startSetup?(
     root: CanonicalPath,
     input: SessionInput,
     saved: boolean,
     agents: SessionInput["agents"],
     components: SessionInput["components"],
-  ): Promise<"agents" | "components" | "check" | "exit" | "setup">;
+    methodology?: boolean,
+  ): Promise<"agents" | "components" | "check" | "exit" | "setup" | "methodology">;
   showCatalog?(choices: readonly import("../planning/models.js").ComponentDefinition[]): void;
   showSelection?(names: readonly string[]): void;
   showCheck?(plan: import("../planning/models.js").ChangePlan): Promise<void>;

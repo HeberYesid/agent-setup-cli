@@ -60,7 +60,7 @@ auto-ai-setup profile apply backend --path .
 auto-ai-setup profile apply backend --path . --apply HUELLA
 ```
 
-El primer `profile apply` presenta el plan en JSON. Revisa los archivos y sustituye `HUELLA` por el valor de `fingerprint` para aprobarlo. Si guardaste la opción `--methodology`, prepara esa parte después de aplicar las reglas. Tiene su propia huella porque puede modificar los mismos archivos.
+El primer `profile apply` presenta el plan en JSON. Revisa los archivos y sustituye `HUELLA` por el valor de `fingerprint` para aprobarlo. Si guardaste `--methodology`, el plan combina las reglas y la metodología en una sola transacción. Para revisar únicamente la metodología puedes usar los comandos siguientes.
 
 ```bash
 auto-ai-setup profile apply backend --path . --methodology
@@ -122,6 +122,8 @@ El catálogo integrado se devuelve en JSON. Cada entrada incluye los requisitos 
 
 ### Metodología opcional
 
+En el asistente, elige `Recommended + methodology` o `Customize + methodology`. En proyectos configurados, usa `Add methodology` o `Stop managing methodology`. También puedes ejecutar `diff --path . --agents codex --methodology` y aprobar con `sync --path . --agents codex --methodology --apply HUELLA`. La preferencia se guarda en `manageMethodology` dentro de `.ai/project.json`. Las sincronizaciones posteriores respetan esa selección. Con `--no-methodology` dejas de gestionar la metodología y conservas los archivos existentes.
+
 ```bash
 auto-ai-setup methodology --path . --agents codex,opencode
 auto-ai-setup methodology --path . --agents codex,opencode --apply HUELLA
@@ -133,6 +135,8 @@ Sustituye `HUELLA` por el valor de `fingerprint` de la vista previa. Si omites `
 Lee `.ai/metodologia/README.md` y ejecuta `node .ai/metodologia/verificar.mjs`. Se respetan el catálogo, las guías personalizadas y el historial existentes. El verificador comprueba la estructura y las tareas pendientes. La aprobación humana y la revisión independiente se registran por separado.
 
 ### Importar Chrome de piloto-ai
+
+Para el piloto original sin `.mcp.json`, el importador reconoce el script revisado y la configuración original de Codex. Incluye `codex` entre los destinos. Instala antes el paquete privado indicado abajo. El plan añade el sincronizador, los accesos de MCP y la lista de herramientas. Conserva las variantes personalizadas para revisión manual. Ningún paso instala las herramientas del piloto ni inicia Chrome.
 
 Esta fase trabaja sobre una **copia de prueba** con la dependencia local `chrome-devtools-mcp` 1.17.0 y el lanzador revisado `scripts/chrome-mcp.mjs`. No instala paquetes. El importador reconoce los nombres `chrome_devtools` y `chrome-devtools`. Si ambos existen, si el lanzador cambió o si hay una definición incompatible, detiene la operación.
 

@@ -104,13 +104,34 @@ export async function pilotMcp(args: readonly string[], methodOnly = false) {
       if (!tools.includes(chromeTool)) throw new Error("Incompatible profile. Missing Chrome DevTools.");
       saved = readProfile(JSON.stringify({ ...selection.data, tools: [chromeTool] }));
     }
-    id = saved?.id ?? importChrome((await read(".mcp.json")) ?? "{}");
+    const source = saved ? undefined : await read(".mcp.json");
+    const sync = await read("scripts/mcp-sync.mjs");
+    const early =
+      !saved &&
+      source === undefined &&
+      sync === undefined &&
+      pkg.name === "piloto-ai" &&
+      pkg.private === true &&
+      pkg.aiTools === undefined &&
+      digest(((await read("scripts/ai.mjs")) ?? "").replaceAll("\r\n", "\n").trim()) ===
+        "22f8d2223875f6403ac1012cb0b34905dc508735621e81248d18906159a175e7" &&
+      (await read(".codex/config.toml"))?.replaceAll("\r\n", "\n").trim() ===
+        '[mcp_servers.chrome_devtools]\ncommand = "node"\nargs = ["scripts/chrome-mcp.mjs"]\nstartup_timeout_sec = 60';
+    id = saved?.id ?? (early ? "chrome_devtools" : importChrome(source ?? "{}"));
     const local = { command: "node", args: [join(root, launcher)] };
     if (options.has("--t3")) return { mcpServers: { [id]: local } };
     if (!explicit) agents = selectedAgents(selection?.agents);
+    if (early && !agents.includes("codex")) throw Error("Keep codex when migrating the original pilot.");
     if (saved && saved.agents.some((agent) => !agents.includes(agent))) throw new Error("Import cannot remove existing targets.");
-    const profile = { ...(selection?.data ?? { schemaVersion: 1 }), tools: [...new Set([...tools, chromeTool])], mcp: [id], agents };
-    if (!saved || agents.length !== saved.agents.length) propose(profilePath, beforeProfile, JSON.stringify(profile, null, 2) + "\n");
+    const profile = {
+      ...(selection?.data ?? { schemaVersion: 1 }),
+      tools: [...new Set([...tools, chromeTool])],
+      mcp: [id],
+      agents,
+      ...(options.has("--methodology") ? { manageMethodology: true } : {}),
+    };
+    if (!saved || agents.length !== saved.agents.length || (options.has("--methodology") && selection?.data.manageMethodology !== true))
+      propose(profilePath, beforeProfile, JSON.stringify(profile, null, 2) + "\n");
     for (const agent of agents) {
       const target = pilotTargets[agent];
       if (!target) throw new Error("Unsupported Chrome target: " + agent);
@@ -118,15 +139,13 @@ export async function pilotMcp(args: readonly string[], methodOnly = false) {
         throw new Error("Review opencode.jsonc before creating opencode.json.");
       const before = await read(target.path);
       const server = { id, command: "node", args: agent === "codex" ? local.args : [launcher], startupTimeoutSeconds: 60 };
-      const after = target.render({ path: checkedPath(target.path), format: "json", text: before ?? "" }, server);
+      const after = target.render(
+        { path: checkedPath(target.path), format: "json", text: early && agent === "codex" ? "" : (before ?? "") },
+        server,
+      );
       propose(target.path, before, after);
     }
-    if (
-      pkg.scripts &&
-      typeof pkg.scripts === "object" &&
-      "ai:update" in pkg.scripts &&
-      (await read("scripts/mcp-sync.mjs")) !== undefined
-    ) {
+    if (pkg.scripts && typeof pkg.scripts === "object" && "ai:update" in pkg.scripts && (sync !== undefined || early)) {
       const locks = new Set<string>();
       for (const lock of packageManagerLocks) {
         const path = checkedPath(lock);
@@ -136,15 +155,25 @@ export async function pilotMcp(args: readonly string[], methodOnly = false) {
       resolveManager(pkg.packageManager, locks);
       for (const lock of locks) inputs.set(lock, "present");
     }
-    await migrateLegacy(read, propose);
-    if ((await read("scripts/mcp-sync.mjs")) !== undefined) {
+    await migrateLegacy(read, propose, early);
+    if (sync !== undefined || early) {
       const engine = (deps as Record<string, unknown>)["auto-ai-setup"];
       if (typeof engine !== "string" || !/^(?:0\.1\.0|file:(?:.*[/\\])?auto-ai-setup-0\.1\.0\.tgz)$/.test(engine))
         throw Error("Install auto-ai-setup 0.1.0 from the private package first.");
       const scripts = pkg.scripts;
+      if (early) {
+        const names = ["agent-browser", "chrome-devtools-mcp", "ctx7", "supabase", "vercel"];
+        if (!scripts || typeof scripts !== "object" || !("ai:update" in scripts) || names.some((name) => !Object.hasOwn(deps, name)))
+          throw Error("Incomplete original pilot");
+        pkg.aiTools = names;
+        for (const [key, suffix] of Object.entries({ "ai:mcp:sync": "", "ai:mcp:check": " --check", "ai:mcp:t3": " --t3" })) {
+          if (Object.hasOwn(scripts, key)) throw Error("Review custom script: " + key);
+          (scripts as Record<string, unknown>)[key] = "node scripts/mcp-sync.mjs" + suffix;
+        }
+      }
       if (scripts && typeof scripts === "object" && "ai:update" in scripts) {
         const previous = "pnpm update --latest --save-exact agent-browser chrome-devtools-mcp ctx7 supabase vercel";
-        if (scripts["ai:update"] === previous) {
+        if (scripts["ai:update"] === previous || (early && scripts["ai:update"] === "node scripts/ai.mjs update")) {
           scripts["ai:update"] = "node scripts/ai.mjs update";
           propose("package.json", packageText, JSON.stringify(pkg, null, 2) + "\n");
         } else if (scripts["ai:update"] !== "node scripts/ai.mjs update") throw Error("Review the custom ai:update script.");

@@ -101,11 +101,13 @@ export class Wizard extends InteractiveUserInteraction {
     saved: boolean,
     agents: SessionInput["agents"],
     components: SessionInput["components"],
+    methodology = false,
   ) {
     if (this.root !== root) {
       this.draft = components?.slice();
       this.agentDraft = agents?.slice();
       this.externalDone = false;
+      this.includeMethodology = false;
       this.next = "";
       this.action = "setup";
     }
@@ -114,7 +116,7 @@ export class Wizard extends InteractiveUserInteraction {
     this.saved = saved;
     this.fixedComponents = !!input.components;
     this.fixedAgents = !!input.agents;
-    if (!saved || input.mode || input.components || input.agents) return "setup" as const;
+    if (!saved || input.methodology !== undefined || input.mode || input.components || input.agents) return "setup" as const;
     if (this.next === "components" || this.next === "agents") return this.next;
     this.next = "";
     for (;;) {
@@ -126,6 +128,10 @@ export class Wizard extends InteractiveUserInteraction {
           { label: "Check configuration", detail: "Check saved choices without writing files" },
           { label: "View history" },
           { label: "Undo last setup" },
+          {
+            label: methodology ? "Stop managing methodology" : "Add methodology",
+            detail: "Existing files are kept. Review changes before applying.",
+          },
           { label: "Exit" },
         ],
         undefined,
@@ -137,7 +143,11 @@ export class Wizard extends InteractiveUserInteraction {
         this.action = action;
         return action;
       }
-      if (i === 5 || !this.history) return "exit" as const;
+      if (i === 5) {
+        this.action = "methodology";
+        return "methodology" as const;
+      }
+      if (i === 6 || !this.history) return "exit" as const;
       const history = this.history(root);
       if (i === 3) {
         const entries = await history.list();
@@ -242,6 +252,7 @@ export class Wizard extends InteractiveUserInteraction {
     this.agentDraft = picked;
     return picked;
   }
+  includeMethodology = false;
   private modeFixed = false;
   override async chooseMode(initial?: string) {
     this.modeFixed = !!initial;
@@ -252,21 +263,21 @@ export class Wizard extends InteractiveUserInteraction {
     }
     if (initial === "auto" || initial === "manual") return initial;
     this.next = "";
-    return (
-      await this.pick(
-        "How would you like to set up?",
-        [
-          { label: "Recommended", detail: "Use " + this.catalog.length + " compatible components" },
-          { label: "Customize", detail: "Choose components individually" },
-        ],
-        undefined,
-        this.stack,
-        this.back(this.externalDone ? "agents" : "skills"),
-        3,
-      )
-    )[0] === 0
-      ? ("auto" as const)
-      : ("manual" as const);
+    const [choice] = await this.pick(
+      "How would you like to set up?",
+      [
+        { label: "Recommended", detail: "Use " + this.catalog.length + " compatible components" },
+        { label: "Customize", detail: "Choose components individually" },
+        { label: "Recommended + methodology", detail: "Include project workflow, templates, task tracking and verifier" },
+        { label: "Customize + methodology", detail: "Choose components and include the project workflow" },
+      ],
+      undefined,
+      this.stack,
+      this.back(this.externalDone ? "agents" : "skills"),
+      3,
+    );
+    this.includeMethodology = choice === 2 || choice === 3;
+    return choice === 0 || choice === 2 ? ("auto" as const) : ("manual" as const);
   }
   override async confirmExternal(command: readonly string[]) {
     if (this.externalDone || this.next === "mode" || this.next === "components") return false;

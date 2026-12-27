@@ -68,6 +68,7 @@ export const usageText = (): string =>
     "  --mode auto|manual     Compatible defaults or custom selection",
     "  --components <list>    Select compatible component IDs",
     "  --apply <fingerprint>  Approve the current preview",
+    "  --[no-]methodology    Manage project workflow, templates and verification",
     "  --verbose              Show evidence and details",
     "  --recover              Restore an interrupted transaction, even with --json",
     "  --no-animation         Disable animation",
@@ -96,6 +97,7 @@ export const parseArgsResult = (args: readonly string[]): CliParseResult => {
   let components: readonly ComponentId[] | undefined;
   let fingerprint: Sha256 | undefined;
   let check = false;
+  let methodology: boolean | undefined;
   let verbose = false;
   let recover = false;
   const invalid = (message: string, argument: string): CliParseResult => ({
@@ -149,6 +151,9 @@ export const parseArgsResult = (args: readonly string[]): CliParseResult => {
         agents = AGENT_IDS.filter((agent) => requested.includes(agent));
       }
       index += 1;
+    } else if (argument === "--methodology" || argument === "--no-methodology") {
+      if (methodology !== undefined) return invalid("Choose a single methodology option", argument);
+      methodology = argument === "--methodology";
     } else if (argument === "--verbose") verbose = true;
     else if (argument === "--recover") recover = true;
     else if (argument === "--check" && command === "sync" && !check) check = true;
@@ -167,7 +172,7 @@ export const parseArgsResult = (args: readonly string[]): CliParseResult => {
         },
       };
   }
-  if (recover && (command !== undefined || fingerprint !== undefined || components !== undefined))
+  if (recover && (methodology !== undefined || command !== undefined || fingerprint !== undefined || components !== undefined))
     return invalid("--recover cannot be combined with component selection or planning commands", "--recover");
   if (fingerprint !== undefined && (check || command === "diff"))
     return invalid("--apply requires setup or sync without --check", APPLY_FLAG);
@@ -186,6 +191,7 @@ export const parseArgsResult = (args: readonly string[]): CliParseResult => {
         : {
             planRequest: { check, ...(fingerprint === undefined ? {} : { fingerprint }) },
           }),
+      ...(methodology === undefined ? {} : { methodology }),
       verbose,
       recover,
     },

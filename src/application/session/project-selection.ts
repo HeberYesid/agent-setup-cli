@@ -35,6 +35,7 @@ export const parseProjectSelection = (text: string): ProjectSelection => {
   const parsed = jsonStructuredConfigCodec.parse({ path: PROJECT_SELECTION_PATH, format: "json", text: text.replace(/^\uFEFF/u, "") });
   if (!parsed.ok || parsed.value.model.schemaVersion !== 1) throw new Error("Incompatible profile in .ai/project.json");
   const { model } = parsed.value;
+  if (model.manageMethodology !== undefined && typeof model.manageMethodology !== "boolean") throw Error("Invalid methodology setting");
   const agents = model.agents;
   if (
     agents !== undefined &&
@@ -59,11 +60,17 @@ export const proposeProjectSelection = (
   previous: ProjectSelection,
   agents: readonly AgentId[],
   components: readonly ComponentId[],
+  methodology?: boolean,
 ): { readonly change: FileChange; readonly bytes: Uint8Array } | undefined => {
   const updateAgents = JSON.stringify(previous.agents) !== JSON.stringify(agents);
   const updateComponents = JSON.stringify(previous.components) !== JSON.stringify(components);
-  if (!updateAgents && !updateComponents) return undefined;
-  const selection = { ...(updateAgents ? { agents } : {}), ...(updateComponents ? { components } : {}) };
+  const updateMethodology = methodology !== undefined && methodology !== previous.data.manageMethodology;
+  if (!updateAgents && !updateComponents && !updateMethodology) return undefined;
+  const selection = {
+    ...(updateMethodology ? { manageMethodology: methodology } : {}),
+    ...(updateAgents ? { agents } : {}),
+    ...(updateComponents ? { components } : {}),
+  };
   const original = previous.before === undefined ? "" : new TextDecoder("utf-8", { ignoreBOM: true }).decode(previous.before);
   const eol = original.includes("\r\n") ? "\r\n" : "\n";
   const indent = original.match(/^([\t ]+)"/m)?.[1] ?? "  ";
@@ -82,6 +89,9 @@ export const proposeProjectSelection = (
       conflict: "none",
       preview: diffFields(
         {
+          ...(updateMethodology && previous.data.manageMethodology !== undefined
+            ? { manageMethodology: previous.data.manageMethodology }
+            : {}),
           ...(updateAgents && previous.agents !== undefined ? { agents: previous.agents } : {}),
           ...(updateComponents && previous.components !== undefined ? { components: previous.components } : {}),
         },

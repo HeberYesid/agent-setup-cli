@@ -6,6 +6,7 @@ import { subcommandUsage } from "../../cli/subcommand-usage.js";
 import { createInterface } from "node:readline/promises";
 import { selectedAgents } from "../agent/pilot-profile.js";
 import { pilotTools } from "./pilot-tools.js";
+import { methodology } from "./methodology.js";
 import { pilotMcp } from "./pilot-mcp.js";
 import { profileCommand } from "./profiles.js";
 import { runHistory } from "../../cli/history.js";
@@ -233,6 +234,7 @@ export const createDefaultCliDependencies = (
     stackAnalyzer,
     componentDefinitions: createBuiltinAgentComponents(),
     excludedComponents: exclude,
+    methodology,
     planningFileSystem: createRootFileSystem,
     planner: createChangePlanner(),
     approvalPolicy: new ImmutableApprovalPolicy(),
