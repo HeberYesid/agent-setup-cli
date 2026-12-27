@@ -69,9 +69,26 @@ describe("stack aggregation and views", () => {
     const registry = new DefaultStackDetectorRegistry();
     const claims = registry.find(path.value).flatMap((detector) => detector.detect(parsed.value));
     const analysis = aggregateDetections(claims, { analyzedFileCount: 1, analyzedBytes: 64, elapsedMs: 3 });
-    expect(analysis.items.map((item) => item.id)).toEqual(["javascript", "typescript", "framework.react", "tool.vitest"]);
+    expect(analysis.items.map((item) => item.id)).toEqual(["javascript", "framework.react", "tool.vitest"]);
     expect(analysis.items.every((item) => item.evidence.length > 0)).toBe(true);
     expect(analysis.withinPerformanceProfile).toBe(true);
+  });
+
+  it.each([
+    ["web/package.json", '{"devDependencies":{"typescript":"5"}}', ["javascript", "typescript"]],
+    ["package-lock.json", "{}", ["javascript", "npm"]],
+    ["tsconfig.json", "{}", ["javascript", "typescript"]],
+    ["api/requirements.txt", "# fastapi\nDjango>=4\n", ["python", "pip", "framework.django"]],
+    ["requirements.txt", "django-filter\nfastapi[standard]>=1\n", ["python", "pip", "framework.fastapi"]],
+    ["app/Gemfile", 'source "https://rubygems.org"\ngem("rails", "~> 7")\n', ["ruby", "bundler", "framework.rails"]],
+    ["Gemfile", "# gem 'rails'\ngem 'rails-helper'\n", ["ruby", "bundler"]],
+  ] as const)("identifica dependencias declaradas en %s", (name, source, expected) => {
+    const path = asSafeProjectPath(name);
+    if (!path.ok) throw Error(name);
+    const parsed = parseRecognizedEvidence(path.value, new TextEncoder().encode(source));
+    if (!parsed.ok) throw Error(parsed.error.cause);
+    const claims = new DefaultStackDetectorRegistry().find(path.value).flatMap((detector) => detector.detect(parsed.value));
+    expect(claims.map((item) => item.id).sort()).toEqual([...expected].sort());
   });
 
   it("detecta valores incompatibles por categoría y no confunde categorías coexistentes con conflictos", () => {

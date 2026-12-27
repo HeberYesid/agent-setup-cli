@@ -87,7 +87,7 @@ export interface SessionDependencies {
 
 const defaultUuid: UuidGenerator = { next: () => randomUUID() as RunId };
 const defaultClock: Clock = { now: () => new Date().toISOString(), monotonicMs: () => Date.now() };
-const defaultPolicy: ScanPolicy = {
+export const defaultPolicy: ScanPolicy = {
   maxFiles: 10_000,
   maxBytes: 500_000_000 as never,
   maxFileBytes: 2_000_000 as never,

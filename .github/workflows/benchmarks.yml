@@ -1,0 +1,83 @@
+name: Engine benchmarks
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "17 4 * * 1"
+  workflow_dispatch:
+    inputs:
+      controlled:
+        description: Run scanner gate on a dedicated benchmark runner
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  quality:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      BASE_SHA: ${{ github.event.pull_request.base.sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm run build
+      - run: pnpm run bench:test
+      - uses: actions/checkout@v4
+        if: github.event_name == 'pull_request'
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: .benchmark/base
+          persist-credentials: false
+      - if: github.event_name == 'pull_request'
+        working-directory: .benchmark/base
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm run build
+      - name: Compare on the same corpus
+        if: github.event_name == 'pull_request'
+        run: |
+          BENCH_DIST=.benchmark/base/dist BENCH_COMMIT="$BASE_SHA" node benchmarks/quality/run.mjs .benchmark/base.json
+          node benchmarks/quality/run.mjs .benchmark/quality.json .benchmark/base.json
+          node benchmarks/quality/perf.mjs .benchmark/perf.json .benchmark/base/dist
+      - if: github.event_name != 'pull_request'
+        run: |
+          pnpm run bench:quality
+          BENCH_FULL=1 pnpm run bench:perf
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: engine-${{ github.sha }}
+          path: .benchmark/*.json
+          include-hidden-files: true
+  controlled:
+    if: github.event_name == 'workflow_dispatch' && inputs.controlled && github.ref == 'refs/heads/main'
+    runs-on: [self-hosted, benchmark]
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm run build
+      - run: node benchmarks/run-benchmark.mjs --fixture .benchmark/fixture --generate --files 10000 --bytes 500000000 --cache warm --gate --output .benchmark/scanner.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: scanner-${{ github.sha }}
+          path: .benchmark/scanner.json
+          include-hidden-files: true

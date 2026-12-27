@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -71,11 +71,22 @@ describe("versioned benchmark harness", () => {
     const loaded = await loadFixture(join(root, "fixture"));
     expect(loaded.ok).toBe(true);
     if (!loaded.ok) return;
+    let preparations = 0;
     const report = await runBenchmark(
       loaded.value,
       { cache: "cold", command: "controlled command", commit: "abc123" },
-      { sampleRss: () => 100 },
+      {
+        sampleRss: () => 100,
+        prepareCold: async () => {
+          preparations++;
+        },
+      },
     );
+    expect(preparations).toBe(10);
+    expect((await runBenchmark(loaded.value, { cache: "cold", runs: 1 })).cache).toBe("unknown");
+    await expect(runBenchmark(loaded.value, { cache: "cold", gate: true })).rejects.toThrow("cache");
+    await writeFile(join(loaded.value.root, "package.json"), "{}".padEnd(100));
+    await expect(runBenchmark(loaded.value)).rejects.toThrow("missing expected stack");
     expect(report.schemaVersion).toBe(1);
     expect(report.cache).toBe("cold");
     expect(report.runtime.commit).toBe("abc123");

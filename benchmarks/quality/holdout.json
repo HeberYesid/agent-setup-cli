@@ -1,0 +1,22 @@
+[
+  {
+    "id": "local-cli",
+    "family": "holdout",
+    "files": {
+      "package.json": "{\"name\":\"cli\",\"packageManager\":\"pnpm@11.15.1\",\"devDependencies\":{\"eslint\":\"9\",\"vitest\":\"4\",\"typescript\":\"5\",\"prettier\":\"3\"}}",
+      "src/index.ts": "export {}"
+    },
+    "expected": ["javascript", "typescript", "pnpm", "tool.vitest", "tool.eslint", "tool.prettier"],
+    "evidence": {
+      "javascript": ["package.json", "language.javascript"],
+      "typescript": ["src/index.ts", "language.typescript"],
+      "pnpm": ["package.json", "package-manager.pnpm"],
+      "tool.vitest": ["package.json", "tool.vitest"],
+      "tool.eslint": ["package.json", "tool.eslint"],
+      "tool.prettier": ["package.json", "tool.prettier"]
+    },
+    "cli": [],
+    "status": "ok",
+    "conflicts": []
+  }
+]
