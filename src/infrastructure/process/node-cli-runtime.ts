@@ -1,4 +1,5 @@
 import { stripVTControlCharacters } from "node:util";
+import { TransactionHistory } from "../transaction/history.js";
 import { Wizard } from "../../cli/wizard.js";
 import { emitKeypressEvents, type Key } from "node:readline";
 import { subcommandUsage } from "../../cli/subcommand-usage.js";
@@ -61,7 +62,23 @@ export class NodeCliTerminal implements CliTerminal {
       reader.close();
     }
   }
+  public animate = false;
+  private spinner: ReturnType<typeof setInterval> | undefined;
+  public busy() {
+    if (!this.animate) return;
+    let frame = 0;
+    this.spinner = setInterval(() => stdout.write("\r " + "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"[frame++ % 10] + " Applying changes…"), 90);
+    this.spinner.unref();
+  }
+  private stop() {
+    if (this.spinner) {
+      clearInterval(this.spinner);
+      this.spinner = undefined;
+      stdout.write("\r\x1b[2K");
+    }
+  }
   public write(line: string) {
+    this.stop();
     stdout.write(line + "\n");
   }
   public pauseInput() {
@@ -71,6 +88,7 @@ export class NodeCliTerminal implements CliTerminal {
     /* Input resumes when the next menu opens. */
   }
   public close() {
+    this.stop();
     if (this.inputIsTTY) stdin.pause();
   }
   private async lineMenu(draw: (height: number, width: number) => string[], key: (name: string) => boolean) {
@@ -78,8 +96,7 @@ export class NodeCliTerminal implements CliTerminal {
       this.write(draw(16, 72).join("\n"));
       const input = await this.question("Type a key name or press Enter › ");
       const answer = input === " " ? "space" : input.trim().toLowerCase();
-      if (answer === "esc" || answer === "escape") throw new Error("Cancelled");
-      if (key(!answer || answer === "enter" ? "return" : answer)) return;
+      if (key(answer === "esc" ? "escape" : !answer || answer === "enter" ? "return" : answer)) return;
     }
   }
   public menu(draw: (height: number, width: number) => string[], key: (name: string) => boolean) {
@@ -117,9 +134,9 @@ export class NodeCliTerminal implements CliTerminal {
         }
       };
       const press = (_: string, k: Key) => {
-        if (k.name === "escape" || (k.ctrl && (k.name === "c" || k.name === "d"))) return cancel();
+        if (k.ctrl && (k.name === "c" || k.name === "d")) return cancel();
         try {
-          if (key(k.name === "enter" ? "return" : (k.name ?? ""))) return finish();
+          if (key(_ === "?" || _ === "/" ? _ : k.name === "enter" ? "return" : (k.name ?? ""))) return finish();
         } catch (error) {
           return finish(error);
         }
@@ -162,7 +179,13 @@ export const createDefaultCliDependencies = (
   // The interaction is built after the invocation is parsed, so `--verbose` reaches the renderer
   // instead of being fixed at composition time.
   const createUi = (preferences: CliInteractionPreferences): UserInteraction =>
-    new Wizard(terminal, preferences.verbose, presentation.color);
+    new Wizard(
+      terminal,
+      preferences.verbose,
+      presentation.color,
+      (root) => new TransactionHistory(createRootFileSystem(root), root),
+      packageVersion() ?? "",
+    );
   const projectGateway = new NodeProjectGateway(undefined, { reuseValidationInventory: true });
   const registry = createDefaultDetectorRegistry();
   const processExecutor = createRegisteredAutoSkillsProcessAdapter();
@@ -291,6 +314,12 @@ export const runNodeCli = async (args: readonly string[] = process.argv.slice(2)
 
 async function runSession(args: readonly string[], exclude?: readonly string[]) {
   const { terminal, dependencies } = createDefaultCliDependencies(exclude);
+  terminal.animate =
+    terminal.outputIsTTY &&
+    terminal.inputIsTTY &&
+    env.TERM !== "dumb" &&
+    !env.AUTO_AI_SETUP_NO_ANIMATION &&
+    !args.includes("--no-animation");
   try {
     process.exitCode = await runCli(args, dependencies);
   } finally {

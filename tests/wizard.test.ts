@@ -22,6 +22,50 @@ function setup(...keys: string[]) {
   };
   return { ui: new Wizard(screen, false, false), frames };
 }
+it("lets Esc close help and clear search without cancelling", async () => {
+  const view = {
+    components: createBuiltinAgentComponents().map((definition) => ({ definition, compatibility: { compatible: true } })),
+  } as ComponentSelectionView;
+  const { ui, frames } = setup("?", "escape", "/", "x", "escape", "/", "r", "e", "v", "i", "e", "w", "down", "space", "escape", "return");
+  expect(await ui.selectComponents(view)).toEqual(["command.review-project"]);
+  expect(frames.join(" ")).toContain("■ Review project");
+});
+it("keeps incompatible selections visible after restoring the filter", async () => {
+  const view = {
+    components: createBuiltinAgentComponents().map((definition, i) => ({ definition, compatibility: { compatible: i !== 0 } })),
+  } as ComponentSelectionView;
+  const { ui, frames } = setup("f", "space", "f", "space", "space", "return");
+  expect(await ui.selectComponents(view)).toEqual([view.components[1]!.definition.id]);
+  expect(frames[3]).toContain("■ ! Workspace");
+});
+it("searches across groups and leaves the filtered choice selected", async () => {
+  const view = {
+    components: createBuiltinAgentComponents().map((definition) => ({ definition, compatibility: { compatible: true } })),
+  } as ComponentSelectionView;
+  const { ui, frames } = setup("?", "?", "/", "r", "e", "v", "i", "e", "w", "return", "space", "tab", "return");
+  const ids = await ui.selectComponents(view);
+  expect(ids).toEqual(["command.review-project"]);
+  expect(frames.join(" ")).toContain("Search across categories");
+});
+it("keeps a saved selection editable and removes duplicate stack labels", async () => {
+  const view = {
+    components: createBuiltinAgentComponents().map((definition) => ({ definition, compatibility: { compatible: true } })),
+  } as ComponentSelectionView;
+  const { ui, frames } = setup("return", "space", "down", "space", "return", "return");
+  const saved = view.components[0]!.definition.id;
+  expect(await ui.startSetup(plan.root, { verbose: false, recover: false }, true, ["codex"], [saved])).toBe("components");
+  expect(await ui.selectComponents(view)).toEqual([view.components[1]!.definition.id]);
+  ui.render({
+    category: "stack",
+    context: { items: [{ displayName: "Playwright" }, { displayName: "Playwright" }] },
+  } as unknown as RedactedEvent);
+  await ui.chooseMode();
+  expect(frames.join(" ")).not.toContain("Playwright, Playwright");
+});
+it("never keeps a replacement approval after cancelling the final prompt", async () => {
+  const { ui } = setup("return", "down", "return", "return");
+  expect(await ui.reviewPlan(plan)).toMatchObject({ globalApproved: false, conflicts: { other: "preserve" } });
+});
 it("skips the setup menu when a mode was supplied", async () => {
   const { ui, frames } = setup();
   expect(await ui.chooseMode("manual")).toBe("manual");
@@ -44,7 +88,7 @@ it("keeps selected items across groups and filters, with scrollable details", as
   const view = {
     components: createBuiltinAgentComponents().map((definition, i) => ({ definition, compatibility: { compatible: i !== 0 } })),
   } as ComponentSelectionView;
-  const { ui, frames } = setup("space", "d", "down", "up", "d", "tab", "f", "space", "return");
+  const { ui, frames } = setup("space", "d", "down", "up", "d", "f", "space", "return");
   expect(await ui.selectComponents(view)).toEqual(view.components.slice(0, 2).map((x) => x.definition.id));
   expect(frames.some((s) => s.includes("D Back"))).toBe(true);
   expect(frames.some((s) => s.includes("! Workspace"))).toBe(true);
@@ -65,17 +109,28 @@ const plan = {
     { id: "other", action: "modify", destination: "other.json", conflict: "content-differs", preview: { kind: "fields", changes: [] } },
   ],
 } as unknown as ChangePlan;
+it("shows a readable diff before optional JSON and explains replacement risks", async () => {
+  const { ui, frames } = setup("down", "return", "down", "d", "j", "escape", "left", "return", "return", "return");
+  const changed = {
+    ...plan.fileChanges[1]!,
+    preview: { kind: "fields", changes: [{ action: "change", path: "/label", before: "old", after: "new" }] },
+  };
+  await ui.reviewPlan({ ...plan, fileChanges: [plan.fileChanges[0]!, changed] } as ChangePlan);
+  expect(frames.join(" ")).toContain('~ /label  "old" → "new"');
+  expect(frames.join(" ")).toContain('"action": "change"');
+  expect(frames.join(" ")).toContain("Existing content differs");
+});
 it("defaults to preserving conflicts and declining writes", async () => {
   const { ui } = setup("return", "return", "return");
   expect(await ui.reviewPlan(plan)).toMatchObject({ globalApproved: false, conflicts: { other: "preserve" }, planHash: plan.planHash });
 });
 it("requires deliberate approval and summarizes the shared file for both agents", async () => {
-  const { ui, frames } = setup("d", "d", "down", "return", "return", "down", "return");
+  const { ui, frames } = setup("down", "return", "d", "d", "return", "return", "return", "down", "return");
   const event = (category: string, context: object) => ui.render({ category, context } as RedactedEvent);
   event("project", { agents: ["codex", "opencode"] });
   expect((await ui.reviewPlan(plan)).globalApproved).toBe(true);
   event("session", { status: "success", applied: ["abc"], warnings: ["Skipped autoskills"] });
   expect(frames.join(" ")).toContain("Project guidance");
-  expect(frames.join(" ")).toContain("opencode");
+  expect(frames.join(" ")).toContain("OpenCode");
   expect(frames.join(" ")).not.toContain("Skipped autoskills");
 });

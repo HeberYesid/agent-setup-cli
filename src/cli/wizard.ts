@@ -1,3 +1,8 @@
+import { resolve, basename } from "node:path";
+import { EditSetup, type SessionInput } from "../domain/shared/ports.js";
+import type { CanonicalPath } from "../domain/index.js";
+import type { TransactionHistory } from "../infrastructure/transaction/history.js";
+import { menu, clean, type Row } from "./setup-menu.js";
 import {
   agentDescriptor,
   SecretRedactor,
@@ -14,15 +19,9 @@ import { InteractiveUserInteraction, type CliTerminal } from "./terminal.js";
 import { createStyle } from "./presentation.js";
 
 export interface Screen extends CliTerminal {
+  busy?(): void;
   menu(draw: (height: number, width: number) => string[], key: (name: string) => boolean): Promise<void>;
 }
-interface Row {
-  label: string;
-  detail?: string;
-  group?: string;
-  incompatible?: boolean;
-}
-const clean = (s: string) => s.replace(/[\p{Cc}\p{Cf}]/gu, " ");
 const groups: Record<string, string> = {
   "mcp-server": "MCP",
   "agent-rule": "Rules",
@@ -31,152 +30,194 @@ const groups: Record<string, string> = {
   skill: "Skills",
 };
 
+const conflictText = {
+  none: "",
+  "content-differs": "Existing content differs from the proposal.",
+  "invalid-managed-markers": "The managed section has missing or damaged markers.",
+  "ownership-unknown": "This file may contain settings managed by another tool.",
+};
+function describeFile(c: ChangePlan["fileChanges"][number]) {
+  const warning = conflictText[c.conflict];
+  const preview = c.preview;
+  const value = (v: unknown) => (Array.isArray(v) && v.every((x) => typeof x === "string") ? v.join(", ") : (JSON.stringify(v) ?? "—"));
+  const summary =
+    preview.kind === "text"
+      ? preview.content
+      : preview.changes
+          .map((f) => {
+            if (f.action === "add") return "+ " + f.path + "  " + value(f.after);
+            if (f.action === "remove") return "− " + f.path + "  " + value(f.before);
+            return "~ " + f.path + "  " + value(f.before) + " → " + value(f.after);
+          })
+          .join("\n");
+  return {
+    detail: [warning, summary || "No field changes"].filter(Boolean).join("\n"),
+    ...(preview.kind === "text" ? {} : { json: JSON.stringify(preview.changes, null, 2) }),
+  };
+}
 export class Wizard extends InteractiveUserInteraction {
   private readonly paint;
   private readonly safe = new SecretRedactor();
   private stack = "";
   private agents: string[] = [];
-  private files = new Map<string, string>();
+
   constructor(
     private screen: Screen,
     private detailed = false,
     color = true,
+    private history?: (root: CanonicalPath) => Pick<TransactionHistory, "list" | "undoLast">,
+    private version = "",
   ) {
     super(screen, detailed, undefined, { color, unicode: true });
     this.paint = createStyle(color);
   }
-  private async pick(heading: string, rows: Row[], initial?: boolean[], hint = "") {
-    const multi = initial !== undefined,
-      selected = new Set<number>();
-    initial?.forEach((v, i) => {
-      if (v) selected.add(i);
-    });
-    const categories = [...new Set(rows.map((r) => r.group).filter(Boolean))];
-    let cursor = 0,
-      filter = 0,
-      compatible = rows.some((r) => r.incompatible) && rows.some((r) => !r.incompatible),
-      details = false,
-      emptySelection = false,
-      offset = 0,
-      maxOffset = 0;
-    const visible = () =>
-      rows
-        .map((_, i) => i)
-        .filter((i) => (!filter || rows[i]!.group === categories[filter - 1]) && (!compatible || !rows[i]!.incompatible));
-    const style = this.paint;
-    await this.screen.menu(
-      (height, width) => {
-        const list = visible(),
-          focus = rows[list[cursor] ?? -1],
-          lines = [
-            style.cyan((width < 55 ? " ◆ " : " ◆ Auto AI Setup  /  ") + heading) + (multi ? "  ·  " + selected.size + " selected" : ""),
-          ];
-        if (emptySelection) lines.push(style.yellow(" Space to select · Esc to cancel"));
-        else if (hint) lines.push(style.dim(clean(hint).length > width ? clean(hint).slice(0, width - 1) + "…" : clean(hint)));
-        if (categories.length && width < 54)
-          lines.push(" " + (categories[filter - 1] ?? "All") + (compatible ? " · Compatible" : " · All items"));
-        else if (categories.length)
-          lines.push(
-            " " +
-              ["All", ...categories].map((g, i) => (filter === i ? "[" + g + "]" : g)).join("  ") +
-              (compatible ? "  · Compatible" : ""),
-          );
-        const footer =
-          width < 46
-            ? [" ↑↓ Move  Enter Next  Esc Quit", ...(multi ? [" Space Pick  A All" + (categories.length ? "  Tab/F" : "")] : [])]
-            : width < 78
-              ? [
-                  " ↑↓ Move  Enter Next  Esc Cancel",
-                  ...(multi ? [" Space Toggle  A All" + (categories.length ? "  Tab Group  F Filter" : "")] : []),
-                ]
-              : [
-                  " ↑↓ Move" +
-                    (multi ? "  Space Toggle  A All" : "") +
-                    (categories.length ? "  Tab Group  F Filter" : "") +
-                    "  Enter Continue  Esc Cancel",
-                ];
-        if (details && focus) {
-          const text = clean(focus.label) + "\n" + (focus.detail ?? "") + (hint ? "\n" + clean(hint) : "");
-          const chunks = text.split("\n").flatMap((line) => clean(line).match(new RegExp(".{1," + width + "}", "gu")) ?? [""]);
-          const size = Math.max(1, height - lines.length - 1);
-          maxOffset = Math.max(0, chunks.length - size);
-          offset = Math.min(offset, maxOffset);
-          return [...lines, ...chunks.slice(offset, offset + size), style.dim(" ↑↓ Scroll  D Back  Esc Cancel")];
-        }
-        const room = Math.max(1, height - lines.length - footer.length - 2),
-          start = Math.max(0, Math.min(cursor - Math.floor(room / 2), list.length - room));
-        if (!list.length) lines.push(" No matches · F Show all");
-        list.slice(start, start + room).forEach((i, k) => {
-          const r = rows[i]!,
-            active = start + k === cursor;
-          const line =
-            (active ? " › " : "   ") + (multi ? (selected.has(i) ? "[✓] " : "[ ] ") : "") + (r.incompatible ? "! " : "") + clean(r.label);
-          const fit = line.length > width ? line.slice(0, width - 1) + "…" : line;
-          lines.push(active ? style.cyan(fit) : selected.has(i) ? style.green(fit) : fit);
-        });
-        if (focus?.detail) lines.push(style.dim(" " + clean(focus.detail.split("\n")[0]!).slice(0, width - 2)));
-        if (focus) lines.push(style.dim(" " + (cursor + 1) + "/" + list.length + (focus.detail ? "  D Details" : "")));
-        return [...lines, ...footer];
-      },
-      (key) => {
-        const list = visible(),
-          index = list[cursor];
-        emptySelection = false;
-        if (key === "d" && index !== undefined && rows[index]?.detail) {
-          details = !details;
-          offset = 0;
-          return false;
-        }
-        if (details) {
-          offset = Math.min(maxOffset, Math.max(0, offset + (key === "down" ? 1 : key === "up" ? -1 : 0)));
-          return false;
-        }
-        if (categories.length && (key === "tab" || key === "f")) {
-          if (key === "tab") filter = (filter + 1) % (categories.length + 1);
-          else compatible = !compatible;
-          cursor = 0;
-          return false;
-        }
-        if (multi && key === "return") {
-          emptySelection = !selected.size;
-          return !emptySelection;
-        }
-        if (index === undefined) return false;
-        if (key === "up" || key === "down") cursor = (cursor + (key === "up" ? -1 : 1) + list.length) % list.length;
-        if (multi && key === "space") {
-          if (selected.has(index)) selected.delete(index);
-          else selected.add(index);
-        }
-        if (multi && key === "a") {
-          const all = list.every((i) => selected.has(i));
-          for (const i of list)
-            if (all) selected.delete(i);
-            else selected.add(i);
-        }
-        if (key !== "return") return false;
-        if (!multi) selected.add(index);
-        return true;
-      },
-    );
-    return rows.map((_, i) => i).filter((i) => selected.has(i));
+
+  private project = "";
+  private root = "";
+  private next = "";
+  private saved = false;
+  private action = "setup";
+  private fixedComponents = false;
+  private fixedAgents = false;
+  private draft: string[] | undefined;
+  private agentDraft: string[] | undefined;
+  private externalDone = false;
+  private catalog: readonly ComponentDefinition[] = [];
+  private names: readonly string[] = [];
+  private unchanged = 0;
+  private pick(heading: string, rows: Row[], initial?: boolean[], hint = "", back?: (selected: number[]) => void, step = 0) {
+    return menu(this.screen, this.paint, heading, rows, initial, hint, back, step);
   }
-  private async yes(prompt: string, detail: string, action = "Continue") {
-    return (
-      (
-        await this.pick(prompt, [
-          { label: action === "Open autoskills" ? "Skip" : action === "Replace" ? "Keep existing file" : "Cancel", detail },
-          { label: action, detail },
-        ])
-      )[0] === 1
-    );
+  private inspect(heading: string, rows: Row[]) {
+    return menu(this.screen, this.paint, heading, rows, undefined, "", undefined, 0, true);
   }
+  private back = (stage: string) => () => {
+    this.next = stage;
+    throw new EditSetup();
+  };
+  async startSetup(
+    root: CanonicalPath,
+    input: SessionInput,
+    saved: boolean,
+    agents: SessionInput["agents"],
+    components: SessionInput["components"],
+  ) {
+    if (this.root !== root) {
+      this.draft = components?.slice();
+      this.agentDraft = agents?.slice();
+      this.externalDone = false;
+      this.next = "";
+      this.action = "setup";
+    }
+    this.root = root;
+    this.project = basename(root);
+    this.saved = saved;
+    this.fixedComponents = !!input.components;
+    this.fixedAgents = !!input.agents;
+    if (!saved || input.mode || input.components || input.agents) return "setup" as const;
+    if (this.next === "components" || this.next === "agents") return this.next;
+    this.next = "";
+    for (;;) {
+      const [i] = await this.pick(
+        "Manage " + this.project,
+        [
+          { label: "Manage components", detail: "Edit saved choices. Existing files are kept when deselected." },
+          { label: "Manage agents", detail: "Choose targets for future updates. Existing files are kept." },
+          { label: "Check configuration", detail: "Check saved choices without writing files" },
+          { label: "View history" },
+          { label: "Undo last setup" },
+          { label: "Exit" },
+        ],
+        undefined,
+        "Existing configuration · " + (agents?.length ?? 0) + " agents · " + (components?.length ?? 0) + " components",
+        this.canEditPath ? this.back("project") : undefined,
+      );
+      if (i === 0 || i === 1 || i === 2) {
+        const action = i === 0 ? "components" : i === 1 ? "agents" : "check";
+        this.action = action;
+        return action;
+      }
+      if (i === 5 || !this.history) return "exit" as const;
+      const history = this.history(root);
+      if (i === 3) {
+        const entries = await history.list();
+        await this.inspect(
+          "Setup history",
+          entries.length
+            ? entries.map((e) => ({
+                label: e.completedAt + " · " + (e.undoneAt ? "undone" : e.status),
+                detail: e.operations.map((o) => o.action + " " + o.destination).join("\n"),
+              }))
+            : [{ label: "No saved transactions" }],
+        );
+      } else {
+        const preview = await history.undoLast();
+        if (preview.status !== "preview" || typeof preview.fingerprint !== "string") {
+          await this.pick("Undo unavailable", [{ label: "Back" }], undefined, preview.errors?.join("\n") ?? preview.status);
+          continue;
+        }
+        const changes = preview.changes as { action: string; destination: string }[];
+        await this.pick(
+          "Undo · " + changes.length + " files",
+          changes.map((c) => ({ label: c.action + " " + c.destination, detail: c.destination })),
+          undefined,
+          "Review before confirming",
+        );
+        if (await this.yes("Undo last setup?", changes.length + " files will be restored or removed", "Undo now")) {
+          const result = await history.undoLast(preview.fingerprint);
+          if (result.exitCode !== 0) throw Error(result.errors?.join(" ") ?? result.status);
+          this.screen.write(this.paint.green(" ✓ Last setup undone"));
+          return "exit" as const;
+        }
+      }
+    }
+  }
+  async showCheck(plan: ChangePlan) {
+    const files = plan.fileChanges.filter((c) => c.action !== "preserve" || c.conflict !== "none");
+    this.screen.write(
+      files.length
+        ? this.paint.yellow(" " + files.length + " items need attention")
+        : this.paint.green(" ✓ Already up to date · " + plan.fileChanges.length + " files unchanged"),
+    );
+    for (const c of files) this.screen.write(clean(" " + c.action + " " + c.destination));
+    for (const w of plan.warnings) this.screen.write(clean(w.message));
+  }
+  showCatalog(items: readonly ComponentDefinition[]) {
+    this.catalog = items;
+  }
+  showSelection(names: readonly string[]) {
+    this.names = names;
+  }
+  private canEditPath = false;
+  private path = ".";
   override async chooseTarget(initial = ".") {
-    this.screen.write(this.paint.cyan(" ◆ Auto AI Setup  /  1 Project"));
-    return (await this.screen.question("   Project folder [" + clean(initial) + "] › ")).trim() || initial;
+    this.canEditPath = true;
+    if (this.next && this.next !== "project") return this.path;
+    this.next = "";
+    this.path = this.root || initial;
+    if (!this.history) return (await this.screen.question("Project folder › ")).trim() || initial;
+    for (;;) {
+      const [i] = await this.pick(
+        "AUTO AI SETUP  " + this.version,
+        [
+          { label: "Continue with " + basename(resolve(this.path)), detail: resolve(this.path) },
+          { label: "E  Edit project folder", shortcut: "e", detail: "Enter a relative or absolute path" },
+        ],
+        undefined,
+        "Configure your AI coding environment",
+        undefined,
+        1,
+      );
+      if (!i) return this.path;
+      this.path = (await this.screen.question(" Project folder [" + clean(this.path) + "] › ")).trim() || this.path;
+    }
   }
   override async chooseAgents(view: AgentSelectionView) {
+    if (this.agentDraft && ["skills", "mode", "components"].includes(this.next))
+      return view.candidates.filter((id) => this.agentDraft?.includes(id));
+    this.next = "";
     const ids = await this.pick(
-      "2 Agents",
+      "Choose agents",
       view.candidates.map((id) => {
         const a = agentDescriptor(id);
         return {
@@ -187,34 +228,69 @@ export class Wizard extends InteractiveUserInteraction {
             .join(" · "),
         };
       }),
-      view.candidates.map((id) => view.detected.includes(id)),
-      this.stack,
+      view.candidates.map((id) => (this.agentDraft ?? view.detected).includes(id)),
+      this.project + "\n" + this.stack,
+      this.saved || this.canEditPath
+        ? (selected) => {
+            this.agentDraft = selected.map((i) => view.candidates[i]!);
+            this.back(this.saved ? "home" : "project")();
+          }
+        : undefined,
+      2,
     );
-    return ids.map((i) => view.candidates[i]!);
+    const picked = ids.map((i) => view.candidates[i]!);
+    this.agentDraft = picked;
+    return picked;
   }
+  private modeFixed = false;
   override async chooseMode(initial?: string) {
+    this.modeFixed = !!initial;
+    if (this.fixedComponents) return "auto" as const;
+    if (this.next === "components") {
+      this.draft ??= this.catalog.map((d) => d.id);
+      return "manual" as const;
+    }
     if (initial === "auto" || initial === "manual") return initial;
+    this.next = "";
     return (
       await this.pick(
-        "3 Setup",
+        "How would you like to set up?",
         [
-          { label: "Automatic", detail: "Use compatible components" },
-          { label: "Manual", detail: "Choose components individually" },
+          { label: "Recommended", detail: "Use " + this.catalog.length + " compatible components" },
+          { label: "Customize", detail: "Choose components individually" },
         ],
         undefined,
         this.stack,
+        this.back(this.externalDone ? "agents" : "skills"),
+        3,
       )
     )[0] === 0
       ? ("auto" as const)
       : ("manual" as const);
   }
   override async confirmExternal(command: readonly string[]) {
-    this.screen.write(
-      "   " +
-        clean(String(this.safe.redact(command.join(" ")))) +
-        " · optional external process\n   Uses network and may write files. Outside plan and rollback.\n   Output is not redacted. You can continue if it fails.",
+    if (this.externalDone || this.next === "mode" || this.next === "components") return false;
+    this.next = "";
+    const [i] = await this.pick(
+      "Optional skills",
+      [{ label: "Skip for now" }, { label: "Open autoskills ↗", detail: clean(command.join(" ")) }],
+      undefined,
+      "Discover skills for your project.\nExternal tool · Network access · May write files\nOutside plan and rollback · Output is not redacted",
+      this.fixedAgents || this.saved ? (this.canEditPath ? this.back("project") : undefined) : this.back("agents"),
+      2,
     );
-    return this.yes("Optional skills", "Independent of local setup", "Open autoskills");
+    this.externalDone = i === 1;
+    return this.externalDone;
+  }
+  private async yes(prompt: string, detail: string, action = "Continue") {
+    return (
+      (
+        await this.pick(prompt, [
+          { label: action === "Open autoskills" ? "Skip" : action === "Replace" ? "Keep existing file" : "Cancel", detail },
+          { label: action, detail },
+        ])
+      )[0] === 1
+    );
   }
   override async resolveStackSelection(conflicts: readonly StackConflict[]) {
     const choices: Partial<Record<StackConflict["category"], string>> = {};
@@ -227,18 +303,29 @@ export class Wizard extends InteractiveUserInteraction {
     }
     return choices;
   }
+
   override async selectComponents(view: ComponentSelectionView) {
+    this.next = "";
+    const rows = view.components.map(({ definition: d, compatibility: c }) => ({
+      label: d.name,
+      group: groups[d.type] ?? d.type,
+      incompatible: !c.compatible,
+      detail: (c.compatible ? "" : "Incompatible · ") + d.description + "\n" + d.id,
+    }));
     const ids = await this.pick(
-      "3 Components",
-      view.components.map(({ definition: d, compatibility: c }) => ({
-        label: d.name,
-        group: groups[d.type] ?? d.type,
-        incompatible: !c.compatible,
-        detail: (c.compatible ? "" : "Incompatible · ") + d.description + " · " + d.id,
-      })),
-      view.components.map(() => false),
+      "Customize",
+      rows,
+      view.components.map((c) => this.draft?.includes(c.definition.id) ?? false),
+      "",
+      (selected) => {
+        this.draft = selected.map((i) => view.components[i]!.definition.id);
+        this.back(this.saved && this.action !== "setup" ? "home" : this.modeFixed ? "skills" : "mode")();
+      },
+      3,
     );
-    return ids.map((i) => view.components[i]!.definition.id);
+    const picked = ids.map((i) => view.components[i]!.definition.id);
+    this.draft = picked;
+    return picked;
   }
   override async confirmIncompatible(d: ComponentDefinition, decision: CompatibilityDecision) {
     return this.yes("Incompatible component", d.id + " · " + decision.unsatisfied.join(", "), "Include anyway");
@@ -249,34 +336,95 @@ export class Wizard extends InteractiveUserInteraction {
   override async reviewPlan(plan: ChangePlan) {
     const p = this.safe.redact(plan) as ChangePlan;
     const paths = p.fileChanges.map((c) => c.destination.replaceAll("\\", "/").replace(p.root.replaceAll("\\", "/") + "/", ""));
-    this.files = new Map(p.fileChanges.map((c, i) => [c.id, paths[i]!]));
+
     const rows = p.fileChanges.map((c, i) => ({
       label: c.action.padEnd(9) + paths[i] + (c.conflict === "none" ? "" : " · conflict"),
-      detail:
-        (c.componentIds ?? [c.componentId]).join(", ") +
-        "\n" +
-        (c.preview.kind === "text" ? c.preview.content : JSON.stringify(c.preview.changes, null, 2)),
+      ...describeFile(c),
     }));
     const changes = p.fileChanges.filter((c) => c.action === "create" || c.action === "modify");
-    const hint = changes.length + " changes · " + (rows.length - changes.length) + " unchanged · " + this.agents.join(", ");
-    this.screen.write("   " + clean(p.root));
-    if (p.cliRecommendations?.length) this.screen.write("   Suggested only · " + p.cliRecommendations.map((r) => r.cli).join(", "));
-    for (const w of p.warnings) this.screen.write(clean(w.message));
-    if (this.detailed) this.screen.write("   Plan " + p.planHash);
-    if (rows.length) await this.pick("4 Review", rows, undefined, hint);
+
+    this.unchanged = p.fileChanges.filter((c) => c.action === "preserve" && c.conflict === "none").length;
+    const created = changes.filter((c) => c.action === "create").length;
+    const hint =
+      created +
+      " new · " +
+      (changes.length - created) +
+      " modified · " +
+      changes.filter((c) => c.conflict !== "none").length +
+      " conflicts";
+    const edit = this.fixedComponents ? undefined : this.back(this.action === "agents" ? "agents" : "components");
+    if (this.detailed) this.screen.write(" Plan " + p.planHash);
+    for (const w of p.warnings) this.screen.write(this.paint.yellow(clean(w.message)));
+    if (this.detailed && p.cliRecommendations?.length)
+      this.screen.write(this.paint.dim(" Suggested tools only · " + p.cliRecommendations.map((r) => r.cli).join(", ")));
     const conflicts: Record<string, "preserve" | "replace"> = {};
-    for (const c of changes)
-      if (c.conflict !== "none")
-        conflicts[c.id] = (await this.yes("Replace existing file?", c.destination + " · " + c.conflict, "Replace"))
-          ? "replace"
-          : "preserve";
-    const globalApproved =
-      (changes.some((c) => c.conflict === "none") || p.externalOperations.length > 0) &&
-      (await this.yes("Apply setup?", hint, "Apply changes"));
+    let globalApproved = false;
+    if (changes.length || p.externalOperations.length) {
+      for (;;) {
+        const preview = this.names.slice(0, 4).join(" · ") + (this.names.length > 4 ? " +" + (this.names.length - 4) : "");
+        const [i] = await this.pick(
+          "Review " + (this.project || basename(p.root)),
+          [
+            { label: "Continue to confirmation" },
+            { label: "View files (" + rows.length + ")", detail: "Select a file and press D to inspect it" },
+            { label: "View components (" + this.names.length + ")", detail: "Review your selection" },
+            ...(edit ? [{ label: "Edit selection" }] : []),
+          ],
+          undefined,
+          [this.agents.length + " agents · " + this.names.length + " components", preview, hint].filter(Boolean).join("\n"),
+          edit,
+          4,
+        );
+        if (i === 3) edit?.();
+        if (i === 1) {
+          if (rows.length) await this.inspect("File changes", rows);
+          continue;
+        }
+        if (i === 2) {
+          if (this.names.length)
+            await this.inspect(
+              "Components",
+              this.names.map((label) => ({ label })),
+            );
+          continue;
+        }
+        for (const c of changes)
+          if (c.conflict !== "none")
+            conflicts[c.id] =
+              (
+                await this.pick(
+                  "Resolve conflict",
+                  [
+                    { label: "Keep existing file", ...describeFile(c) },
+                    { label: "Replace with proposed changes", ...describeFile(c) },
+                  ],
+                  undefined,
+                  c.destination + "\n" + conflictText[c.conflict],
+                )
+              )[0] === 1
+                ? "replace"
+                : "preserve";
+        const writes = changes.filter((c) => c.conflict === "none" || conflicts[c.id] === "replace");
+        if (!writes.length && !p.externalOperations.length) break;
+        const [decision] = await this.pick(
+          "Ready to configure " + (this.project || basename(p.root)),
+          [{ label: "Cancel" }, { label: "Apply changes" }, { label: "Review selection" }],
+          undefined,
+          writes.length + " files to write · " + writes.filter((c) => c.action === "modify").length + " existing files affected\n" + p.root,
+          edit,
+          4,
+        );
+        if (decision === 2) continue;
+        globalApproved = decision === 1;
+        if (!globalApproved) for (const id of Object.keys(conflicts)) conflicts[id] = "preserve";
+        break;
+      }
+    }
     const networkOperations: OperationId[] = [];
     if (globalApproved)
       for (const op of p.externalOperations)
         if (await this.yes("External operation", op.command.join(" "), "Authorize")) networkOperations.push(op.id);
+    if (globalApproved) this.screen.busy?.();
     return {
       planHash: plan.planHash,
       globalApproved,
@@ -288,27 +436,40 @@ export class Wizard extends InteractiveUserInteraction {
   override render(event: RedactedEvent) {
     const c = this.safe.redact(event.context ?? {}) as Record<string, unknown>;
     if (event.category === "stack" && Array.isArray(c.items))
-      this.stack = " Stack · " + (c.items.map((i) => String(i.displayName)).join(", ") || "No matches");
+      this.stack = "Stack · " + ([...new Set(c.items.map((i) => String(i.displayName)))].join(", ") || "No matches");
     if (Array.isArray(c.agents)) this.agents = c.agents.map(String);
     if (this.detailed) this.screen.write(clean(JSON.stringify(c)));
+    if (event.category === "plan" && Array.isArray(c.warnings))
+      for (const w of c.warnings) this.screen.write(this.paint.yellow(clean(String(w))));
     if (event.category !== "session") return;
     const items = (key: string) => (Array.isArray(c[key]) ? c[key].map(String) : []);
     const applied = items("applied");
-    this.screen.write(
-      this.paint.bold(" ◆ " + String(c.status) + "  ·  " + applied.length + " applied  ·  " + items("skipped").length + " skipped"),
-    );
-    for (const agent of this.agents) {
-      const prefix: Record<string, string> = { kiro: ".kiro/", "claude-code": ".claude/", codex: ".codex/", opencode: ".opencode/" };
-      const count = applied.filter((id) => {
-        const path = this.files.get(id) ?? "";
-        return (
-          path.startsWith(prefix[agent]!) ||
-          ((agent === "codex" || agent === "opencode") && path === "AGENTS.md") ||
-          (agent === "claude-code" && [".mcp.json", "CLAUDE.md"].includes(path)) ||
-          (agent === "opencode" && path === "opencode.json")
+
+    const success = c.status === "success";
+    const skipped = items("skipped").length;
+    if (!success) this.screen.write(c.status === "cancelled" ? " Setup cancelled" : this.paint.red(" Setup failed · " + String(c.status)));
+    else if (!applied.length && this.unchanged && skipped === this.unchanged)
+      this.screen.write(this.paint.green(" ✓ Already up to date · " + this.unchanged + " files unchanged"));
+    else {
+      this.screen.write(this.paint.green(" ✓ Setup complete · " + clean(this.project)));
+      for (const agent of this.agents)
+        this.screen.write(
+          this.paint.green("   ✓ ") +
+            (agent === "codex"
+              ? "OpenAI Codex"
+              : agent === "claude-code"
+                ? "Claude Code"
+                : clean(agent === "opencode" ? "OpenCode" : "Kiro")),
         );
-      }).length;
-      this.screen.write("   " + clean(agent) + " · " + count + (count === 1 ? " file" : " files"));
+      this.screen.write(
+        " " +
+          this.names.length +
+          " components selected · " +
+          applied.length +
+          " changes applied" +
+          (skipped ? " · " + skipped + " skipped" : ""),
+      );
+      if (applied.length) this.screen.write(" Open your agent to get started. Run auto-ai-setup again to manage settings.");
     }
     for (const key of ["warnings", "errors", "manualReviewPaths"])
       for (const msg of items(key)) if (msg !== "Skipped autoskills" && msg !== "Setup cancelled") this.screen.write("   " + clean(msg));
