@@ -62,7 +62,7 @@ export const VERSION_FLAGS = ["--version", "-V"] as const;
 export const usageText = (): string =>
   [
     "Usage: auto-ai-setup [options]",
-    "  Up/Down Move   Space Select   Enter Continue   Esc Cancel",
+    "  ↑↓ Move   Space Select   Enter Continue   ← Back   ? Help   Esc Cancel",
     "  --path <path>          Project folder (required for automation)",
     "  --agents <list>        " + AGENT_IDS.join(", "),
     "  --mode auto|manual     Compatible defaults or custom selection",
