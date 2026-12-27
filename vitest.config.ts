@@ -7,7 +7,7 @@ export default defineConfig({
     environment: "node",
     globals: false,
     pool: "forks",
-    fileParallelism: false,
+    maxWorkers: 2,
     testTimeout: 15000,
     coverage: {
       provider: "v8",

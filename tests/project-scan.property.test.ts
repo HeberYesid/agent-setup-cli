@@ -60,7 +60,7 @@ const contentFor = (path: string): string => {
 };
 
 const writeFixture = async (root: string, includedPaths: readonly string[]): Promise<readonly string[]> => {
-  const paths = ["package.json", ...includedPaths.filter((path) => path !== "package.json")];
+  const paths = includedPaths;
   await Promise.all(
     paths.map(async (path) => {
       const absolute = join(root, path);
@@ -68,14 +68,7 @@ const writeFixture = async (root: string, includedPaths: readonly string[]): Pro
       await writeFile(absolute, contentFor(path));
     }),
   );
-  await Promise.all(
-    DEFAULT_EXCLUDED_DIRECTORIES.map(async (directory) => {
-      const absolute = join(root, directory, "package.json");
-      await mkdir(dirname(absolute), { recursive: true });
-      await writeFile(absolute, contentFor("package.json"));
-    }),
-  );
-  return paths;
+  return ["package.json", ...paths];
 };
 
 const isExcludedPath = (path: string): boolean => {
@@ -87,73 +80,85 @@ const isExcludedPath = (path: string): boolean => {
 // **Validates: Requirements 12.4–12.11**
 describe("Property 24: recorrido excluido y clasificación del perfil", () => {
   it("excludes generated dependency/VCS/build/coverage trees and classifies generated profile measurements", async () => {
-    await fc.assert(
-      fc.asyncProperty(fixtureArbitrary, async ({ includedPaths, profile }) => {
-        const root = await mkdtemp(join(tmpdir(), "auto-ai-setup-property-24-"));
-        try {
-          const expectedPaths = await writeFixture(root, includedPaths);
-          const canonical = asCanonicalPath(root);
-          expect(canonical.ok).toBe(true);
-          if (!canonical.ok) return;
+    // Only the included files vary. Reuse the read-only excluded tree across all 100 sequential cases.
+    const root = await mkdtemp(join(tmpdir(), "auto-ai-setup-property-24-"));
+    try {
+      await writeFile(join(root, "package.json"), contentFor("package.json"));
+      await Promise.all(
+        DEFAULT_EXCLUDED_DIRECTORIES.map(async (directory) => {
+          const absolute = join(root, directory, "package.json");
+          await mkdir(dirname(absolute), { recursive: true });
+          await writeFile(absolute, contentFor("package.json"));
+        }),
+      );
+      await fc.assert(
+        fc.asyncProperty(fixtureArbitrary, async ({ includedPaths, profile }) => {
+          try {
+            const expectedPaths = await writeFixture(root, includedPaths);
+            const canonical = asCanonicalPath(root);
+            expect(canonical.ok).toBe(true);
+            if (!canonical.ok) return;
 
-          const scanner = new BoundedAsyncScanner(new FixedScanClock());
-          const expectedBytes = (
-            await Promise.all(expectedPaths.map(async (path) => (await readFile(join(root, path))).byteLength))
-          ).reduce((total, bytes) => total + bytes, 0);
-          const result = await scanner.scan(
-            canonical.value,
-            defaultScanPolicy({
-              maxFiles: expectedPaths.length + 1,
-              maxBytes: expectedBytes + 1,
-              maxFileBytes:
-                Math.max(...(await Promise.all(expectedPaths.map(async (path) => (await readFile(join(root, path))).byteLength)))) + 1,
-            }),
-          );
-          const emittedPaths = result.descriptors.map((descriptor) => String(descriptor.path));
+            const scanner = new BoundedAsyncScanner(new FixedScanClock());
+            const sizes = expectedPaths.map((path) => Buffer.byteLength(contentFor(path)));
+            const expectedBytes = sizes.reduce((sum, size) => sum + size, 0);
+            const result = await scanner.scan(
+              canonical.value,
+              defaultScanPolicy({
+                maxFiles: expectedPaths.length + 1,
+                maxBytes: expectedBytes + 1,
+                maxFileBytes: Math.max(...sizes) + 1,
+              }),
+            );
+            const emittedPaths = result.descriptors.map((descriptor) => String(descriptor.path));
 
-          expect(new Set(emittedPaths)).toEqual(new Set(expectedPaths));
-          expect(emittedPaths.some(isExcludedPath)).toBe(false);
-          expect(result.summary.files).toBe(emittedPaths.length);
-          expect(result.summary.bytes).toBe(expectedBytes);
-          expect(result.summary.skippedFiles).toBe(0);
-          expect(result.summary.skippedBytes).toBe(0);
-          expect(result.summary.elapsedMs).toBe(17);
-          expect(result.summary.withinLimits).toBe(true);
-          expect(new Set(result.summary.skippedDirectories)).toEqual(new Set(DEFAULT_EXCLUDED_DIRECTORIES));
+            expect(new Set(emittedPaths)).toEqual(new Set(expectedPaths));
+            expect(emittedPaths.some(isExcludedPath)).toBe(false);
+            expect(result.summary.files).toBe(emittedPaths.length);
+            expect(result.summary.bytes).toBe(expectedBytes);
+            expect(result.summary.skippedFiles).toBe(0);
+            expect(result.summary.skippedBytes).toBe(0);
+            expect(result.summary.elapsedMs).toBe(17);
+            expect(result.summary.withinLimits).toBe(true);
+            expect(new Set(result.summary.skippedDirectories)).toEqual(new Set(DEFAULT_EXCLUDED_DIRECTORIES));
 
-          const registry = new DefaultStackDetectorRegistry();
-          const detectorInputs: string[] = [];
-          const claims = [];
-          for (const descriptor of result.descriptors) {
-            const path = String(descriptor.path);
-            if (!isRecognizedEvidencePath(path)) continue;
-            const parsed = parseRecognizedEvidence(descriptor.path, await readFile(join(root, path)));
-            if (!parsed.ok) continue;
-            for (const detector of registry.find(descriptor.path)) {
-              detectorInputs.push(path);
-              claims.push(...detector.detect(parsed.value));
+            const registry = new DefaultStackDetectorRegistry();
+            const detectorInputs: string[] = [];
+            const claims = [];
+            for (const descriptor of result.descriptors) {
+              const path = String(descriptor.path);
+              if (!isRecognizedEvidencePath(path)) continue;
+              const parsed = parseRecognizedEvidence(descriptor.path, await readFile(join(root, path)));
+              if (!parsed.ok) continue;
+              for (const detector of registry.find(descriptor.path)) {
+                detectorInputs.push(path);
+                claims.push(...detector.detect(parsed.value));
+              }
             }
-          }
-          expect(detectorInputs.every((path) => expectedPaths.includes(path))).toBe(true);
-          expect(detectorInputs.some(isExcludedPath)).toBe(false);
-          expect(claims.every((claim) => !isExcludedPath(String(claim.evidence.path)))).toBe(true);
+            expect(detectorInputs.every((path) => expectedPaths.includes(path))).toBe(true);
+            expect(detectorInputs.some(isExcludedPath)).toBe(false);
+            expect(claims.every((claim) => !isExcludedPath(String(claim.evidence.path)))).toBe(true);
 
-          const analysis = aggregateDetections(claims, {
-            analyzedFileCount: profile.files,
-            analyzedBytes: profile.bytes,
-            elapsedMs: result.summary.elapsedMs,
-          });
-          expect(analysis.analyzedFileCount).toBe(profile.files);
-          expect(analysis.analyzedBytes).toBe(profile.bytes);
-          expect(analysis.elapsedMs).toBe(17);
-          expect(analysis.withinPerformanceProfile).toBe(
-            profile.files <= PERFORMANCE_FILE_LIMIT && profile.bytes <= PERFORMANCE_BYTE_LIMIT,
-          );
-        } finally {
-          await rm(root, { recursive: true, force: true });
-        }
-      }),
-      deterministicFastCheckParameters(24028, 100),
-    );
+            const analysis = aggregateDetections(claims, {
+              analyzedFileCount: profile.files,
+              analyzedBytes: profile.bytes,
+              elapsedMs: result.summary.elapsedMs,
+            });
+            expect(analysis.analyzedFileCount).toBe(profile.files);
+            expect(analysis.analyzedBytes).toBe(profile.bytes);
+            expect(analysis.elapsedMs).toBe(17);
+            expect(analysis.withinPerformanceProfile).toBe(
+              profile.files <= PERFORMANCE_FILE_LIMIT && profile.bytes <= PERFORMANCE_BYTE_LIMIT,
+            );
+          } finally {
+            const entries = new Set(includedPaths.map((path) => path.split("/")[0]!));
+            await Promise.all([...entries].map((entry) => rm(join(root, entry), { recursive: true, force: true })));
+          }
+        }),
+        deterministicFastCheckParameters(24028, 100),
+      );
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
   });
 });

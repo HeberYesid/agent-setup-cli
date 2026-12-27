@@ -38,6 +38,8 @@ describe("JsonStructuredConfigCodec", () => {
 
   it.each([
     ["duplicate", '{"servers": {"one": 1, "one": 2}}', "DUPLICATE_KEY"],
+    ["escaped duplicate", String.raw`{"one": 1, "\u006fne": 2}`, "DUPLICATE_KEY"],
+    ["nested dangerous", String.raw`{"items": [{"\u005f_proto__": true}]}`, "DANGEROUS_KEY"],
     ["dangerous", '{"constructor": {}}', "DANGEROUS_KEY"],
   ])("rejects %s object keys", (_name, text, code) => {
     const result = new JsonStructuredConfigCodec().parse(source(text));
