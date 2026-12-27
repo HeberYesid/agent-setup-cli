@@ -676,3 +676,137 @@ describe("transaction authorization edge cases", () => {
     ).toMatchObject({ status: "incomplete", exitCode: 3 });
   });
 });
+
+describe("approved external transactions", () => {
+  const signal = new AbortController().signal;
+  const externalPlan = (count: number, withFiles = false): ApprovedPlan => {
+    const { schemaVersion, runId, root, mode, confirmedStackDigest, createdAt, warnings, approval } = planFor("demo", "create");
+    const base = { schemaVersion, runId, root, mode, confirmedStackDigest, createdAt, warnings };
+    const externalOperations = Array.from({ length: count }, (_, i): ApprovedPlan["externalOperations"][number] => ({
+      id: ("skills-" + i) as never,
+      componentId: component.value,
+      kind: "skill-install",
+      command: ["npx", "--yes", "autoskills"],
+      origin: "https://github.com/midudev/autoskills",
+      destination: safe("skills/" + i),
+      purpose: "install",
+      usesNetwork: true,
+      expectedFiles: withFiles ? [{ path: safe("skills/" + i + "/README.md"), size: 5, sha256: sha("ready")! }] : [],
+    }));
+    const unsigned = { ...base, fileChanges: [], externalOperations };
+    const planHash = calculatePlanHash(unsigned);
+    const ids = externalOperations.map((o) => o.id);
+    return {
+      ...unsigned,
+      planHash,
+      approval: { ...approval, planHash, networkOperations: ids },
+      approvedFileChangeIds: [],
+      approvedExternalOperationIds: ids,
+    };
+  };
+  const operationFor = (i: number): TransactionOperation => {
+    const item = { operationId: "skills-" + i, destination: safe("skills/" + i) };
+    return {
+      prepare: async () => ok(item),
+      verify: async () => ok(undefined),
+      commit: async () => ok({ ...item, created: true }),
+      rollback: async () => ok(undefined),
+    };
+  };
+  it("skips exact external artifacts, rejects missing handlers and retries a rolled back run", async () => {
+    const fileSystem = new FakeFileSystem();
+    const plan = externalPlan(2, true);
+    fileSystem.seed("skills/0/README.md", "ready");
+    const operations = new Map<string, TransactionOperation>();
+    const engine = new PersistentTransactionEngine({ fileSystem, operations });
+    expect((await engine.apply(plan, signal)).errors[0]).toContain("No approved operation");
+    operations.set("skills-1", operationFor(1));
+    expect(await engine.apply(plan, signal)).toMatchObject({ status: "committed", applied: ["skills-1"], skipped: ["skills-0"] });
+    expect((await engine.apply(plan, signal)).errors[0]).toContain("diario");
+  });
+  it.each(["ok", "failure", "exception"])("runs compensation for a partial commit and retains unresolved effects (%s)", async (mode) => {
+    const fileSystem = new FakeFileSystem();
+    const first = operationFor(0);
+    const rollback = vi.fn<TransactionOperation["rollback"]>(async () => {
+      if (mode === "exception") throw Error("rollback threw");
+      return mode === "ok" ? ok(undefined) : err({ message: "cannot revert" } as never);
+    });
+    const second: TransactionOperation = {
+      ...operationFor(1),
+      commit: async () => {
+        throw Error("commit interrupted");
+      },
+    };
+    const operations = new Map([
+      ["skills-0", { ...first, rollback }],
+      ["skills-1", second],
+    ]);
+    const engine = new PersistentTransactionEngine({ fileSystem, operations });
+    const plan = externalPlan(2);
+    const result = await engine.apply(plan, signal);
+    expect(rollback).toHaveBeenCalledWith(expect.objectContaining({ operationId: "skills-0" }));
+    expect(result.errors).toContain("commit interrupted");
+    expect(result.status).toBe("incomplete");
+    expect((await engine.apply(plan, signal)).errors[0]).toContain("pendiente");
+  });
+  it.each(["prepare", "commit"])("refuses a mismatched %s identity", async (stage) => {
+    const op = operationFor(0);
+    const operations = new Map([["skills-0", { ...op, [stage]: operationFor(1)[stage as "prepare" | "commit"] }]]);
+    const result = await new PersistentTransactionEngine({ fileSystem: new FakeFileSystem(), operations }).apply(externalPlan(1), signal);
+    expect(result.errors[0]).toMatch(/does not match|no coincide/);
+    expect(result.applied).toEqual([]);
+  });
+  it("persists managed state after a write and refuses a failed state load", async () => {
+    const fileContents = new Map([["file:demo", new TextEncoder().encode("new")]]);
+    const save = vi.fn().mockResolvedValue(ok(undefined));
+    const load = vi
+      .fn()
+      .mockResolvedValueOnce(err({ message: "unreadable" }))
+      .mockResolvedValue(ok(undefined));
+    const fs = new FakeFileSystem();
+    const engine = new PersistentTransactionEngine({ fileSystem: fs, fileContents, stateStore: { save, load } });
+    const plan = planFor("new", "create");
+    expect((await engine.apply(plan, signal)).errors).toContain("unreadable");
+    expect(save).not.toHaveBeenCalled();
+    expect((await engine.apply(plan, signal)).status).toBe("committed");
+    expect(save).toHaveBeenCalledOnce();
+  });
+  it("rejects a missing source for modification or changed bytes during prepare", async () => {
+    const fileSystem = new FakeFileSystem();
+    const engine = new PersistentTransactionEngine({
+      fileSystem,
+      fileContents: new Map([["file:demo", new TextEncoder().encode("wrong")]]),
+    });
+    expect((await engine.apply(planFor("new", "modify", sha("old")), signal)).errors[0]).toMatch(/precondition/);
+    expect((await engine.apply(planFor("new", "create"), signal)).status).toBe("rolled-back");
+    expect(await fileSystem.exists(safe(".kiro/prompts/demo.md"))).toBe(false);
+  });
+});
+
+it.each(["cancel", "drift", "wrong-write"])("preserves user content on %s during a transaction", async (mode) => {
+  const fs = new FakeFileSystem();
+  const controller = new AbortController();
+  const plan = planFor("approved", "create");
+  const change = plan.fileChanges[0]!;
+  const bytes = new TextEncoder().encode("approved");
+  class ChangedOperation extends ContentFileOperation {
+    override async verify(prepared: Parameters<ContentFileOperation["verify"]>[0]) {
+      if (mode === "cancel") controller.abort();
+      if (mode === "drift") fs.seed(change.destination, "independent");
+      return super.verify(prepared);
+    }
+    override async commit(prepared: Parameters<ContentFileOperation["commit"]>[0]) {
+      const receipt = await super.commit(prepared);
+      if (mode === "wrong-write") fs.seed(change.destination, "independent");
+      return receipt;
+    }
+  }
+  const engine = new PersistentTransactionEngine({
+    fileSystem: fs,
+    operations: new Map([[change.id, new ChangedOperation(fs, change, bytes)]]),
+  });
+  const result = await engine.apply(plan, controller.signal);
+  expect(result.status).not.toBe("committed");
+  if (mode === "cancel") expect(await fs.exists(change.destination)).toBe(false);
+  else expect(new TextDecoder().decode(await fs.read(change.destination))).toBe("independent");
+});

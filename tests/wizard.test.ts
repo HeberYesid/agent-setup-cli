@@ -134,3 +134,80 @@ it("requires deliberate approval and summarizes the shared file for both agents"
   expect(frames.join(" ")).toContain("OpenCode");
   expect(frames.join(" ")).not.toContain("Skipped autoskills");
 });
+
+it("reviews a previous setup and binds undo to its preview fingerprint", async () => {
+  const calls: (string | undefined)[] = [];
+  const keys = [
+    "e",
+    "return",
+    "down",
+    "down",
+    "down",
+    "return",
+    "return",
+    "down",
+    "down",
+    "down",
+    "down",
+    "return",
+    "return",
+    "down",
+    "return",
+  ];
+  const lines: string[] = [];
+  const screen: Screen = {
+    inputIsTTY: true,
+    outputIsTTY: true,
+    question: async () => "/shop",
+    write: (s) => lines.push(s),
+    async menu(draw, press) {
+      for (;;) {
+        lines.push(...draw(20, 90));
+        const k = keys.shift();
+        if (!k) throw Error("Unexpected prompt");
+        if (press(k)) return;
+      }
+    },
+  };
+  const history = {
+    list: async () => [{ completedAt: "2025-03-14", status: "committed", operations: [{ action: "create", destination: "AGENTS.md" }] }],
+    undoLast: async (fingerprint?: string) => {
+      calls.push(fingerprint);
+      return fingerprint
+        ? { status: "undone", exitCode: 0 }
+        : { status: "preview", fingerprint: "confirmed", changes: [{ action: "remove", destination: "AGENTS.md" }] };
+    },
+  };
+  const ui = new Wizard(screen, true, false, () => history as never);
+  expect(await ui.chooseTarget("/other")).toBe("/shop");
+  expect(await ui.startSetup(plan.root, { verbose: false, recover: false }, true, ["codex"], [])).toBe("exit");
+  expect(calls).toEqual([undefined, "confirmed"]);
+  expect(lines.join(" ")).toContain("Last setup undone");
+});
+it("checks a plan and handles explicit choices without initiating external commands twice", async () => {
+  const { ui, frames } = setup("down", "return", "down", "return", "down", "return", "return");
+  ui.showCatalog(createBuiltinAgentComponents());
+  ui.showSelection(["prompt"]);
+  await ui.showCheck(plan);
+  expect(frames.join(" ")).toContain("AGENTS.md");
+  expect(await ui.startSetup(plan.root, { verbose: false, recover: false }, false, [], [])).toBe("setup");
+  expect(await ui.confirmExternal(["npx", "--yes", "autoskills"])).toBe(true);
+  expect(await ui.confirmExternal(["npx", "--yes", "autoskills"])).toBe(false);
+  expect(
+    await ui.resolveStackSelection([
+      {
+        category: "framework",
+        candidates: [
+          { displayName: "React", id: "react" },
+          { displayName: "Vue", id: "vue" },
+        ],
+      },
+    ] as never),
+  ).toEqual({ framework: "vue" });
+  expect(await ui.confirmRecovery({ runId: "run-1" } as never)).toBe(true);
+  expect(await ui.confirmIncompatible(createBuiltinAgentComponents()[0]!, { compatible: false, unsatisfied: ["React"] } as never)).toBe(
+    false,
+  );
+  ui.render({ category: "session", context: { status: "cancelled" } } as RedactedEvent);
+  expect(frames.join(" ")).toContain("Setup cancelled");
+});

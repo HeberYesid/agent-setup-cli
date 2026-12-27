@@ -154,9 +154,7 @@ export class RegisteredAutoSkillsProcessAdapter implements ProcessExecutor {
           truncated = true;
           stop(false);
           capturedBytes += remaining;
-          return Buffer.concat([Buffer.from(current), chunk])
-            .subarray(0, this.maxOutputBytes)
-            .toString("utf8");
+          return current + chunk.subarray(0, remaining).toString("utf8");
         }
         capturedBytes += chunk.byteLength;
         return current + chunk.toString("utf8");
