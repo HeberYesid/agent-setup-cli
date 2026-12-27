@@ -1,5 +1,7 @@
 import type {
+  AgentId,
   CatalogSnapshot,
+  ComponentId,
   CompatibilityDecision,
   ComponentAdapter,
   ComponentDefinition,
@@ -14,7 +16,7 @@ import type {
   RunId,
   Sha256,
 } from "../../domain/index.js";
-import { err, evaluateCompatibility, ok } from "../../domain/index.js";
+import { AGENT_IDS, agentSupports, err, evaluateCompatibility, ok } from "../../domain/index.js";
 import type { CompatibilityInput } from "../../domain/catalog/models.js";
 import { createHash } from "node:crypto";
 
@@ -36,6 +38,7 @@ export interface ComponentInspectionInput {
 
 export interface ComponentInspectionProjectionOptions {
   readonly adapters: readonly ComponentAdapter[];
+  readonly agentTargets?: () => Promise<ReadonlySet<AgentId>>;
   readonly fileSystem: FileSystemPort;
 }
 
@@ -117,6 +120,35 @@ const canonicalComponent = (component: ComponentDefinition): string =>
 export class ComponentInspectionProjection {
   public constructor(private readonly options: ComponentInspectionProjectionOptions) {}
 
+  private eligibleAgents(component: ComponentDefinition, targets: ReadonlySet<AgentId>): readonly AgentId[] {
+    return AGENT_IDS.filter((agent) => targets.has(agent) && agentSupports(agent, component.type));
+  }
+
+  private matchingAdapters(component: ComponentDefinition, eligible?: readonly AgentId[]): readonly ComponentAdapter[] {
+    return this.options.adapters.filter(
+      (adapter) =>
+        adapter.supports(component) &&
+        (eligible === undefined || adapter.agents === undefined || eligible.some((agent) => adapter.agents?.includes(agent))),
+    );
+  }
+
+  public async agentAvailability(components: readonly ComponentDefinition[]): Promise<ReadonlyMap<ComponentId, readonly AgentId[]>> {
+    const availability = new Map<ComponentId, readonly AgentId[]>();
+    const targets = await this.options.agentTargets?.();
+    if (targets === undefined) return availability;
+
+    for (const component of components) {
+      if (component.type === "skill") continue;
+      const eligible = this.eligibleAgents(component, targets);
+      const matching = this.matchingAdapters(component, eligible);
+      availability.set(
+        component.id,
+        eligible.filter((agent) => matching.some((adapter) => adapter.agents?.includes(agent))),
+      );
+    }
+    return availability;
+  }
+
   public async project(input: ComponentInspectionInput): Promise<Result<ComponentProjectionResult, ProjectionError>> {
     const cliRecommendations = input.cliRecommendations ?? [];
     const compatibilityInput: CompatibilityInput = { stack: input.stack, cliRecommendations };
@@ -127,6 +159,7 @@ export class ComponentInspectionProjection {
     const fileContents = new Map<string, Uint8Array>();
     const warnings: { code: string; message: string; componentId?: import("../../domain/index.js").ComponentId }[] = [];
     const groups: AdapterGroup[] = [];
+    const targets = await this.options.agentTargets?.();
 
     for (const selection of input.selected) {
       const component = selection.definition;
@@ -158,7 +191,16 @@ export class ComponentInspectionProjection {
           componentId: component.id,
         });
 
-      const matching = this.options.adapters.filter((candidate) => candidate.supports(component));
+      const eligible = targets === undefined ? undefined : this.eligibleAgents(component, targets);
+      const matching = this.matchingAdapters(component, eligible);
+      if (matching.length === 0 && targets !== undefined) {
+        warnings.push({
+          code: "COMPONENT_NOT_PROJECTED",
+          message: "No hay un destino compatible para " + component.id + " entre los agentes seleccionados.",
+          componentId: component.id,
+        });
+        continue;
+      }
       if (matching.length === 0)
         return err({
           code: "UNSUPPORTED_COMPONENT",

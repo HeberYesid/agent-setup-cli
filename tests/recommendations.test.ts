@@ -1,3 +1,6 @@
+import manifest from "../src/domain/catalog/trust.json" with { type: "json" };
+import { trustFor, INITIAL_CLI_ORDER, CLI_PROBE_ALLOWLIST } from "../src/domain/index.js";
+import { builtinAgentComponents } from "../src/infrastructure/agent/builtin-components.js";
 import { describe, expect, it } from "vitest";
 import {
   applyIncompatibleOverrides,
@@ -11,9 +14,8 @@ import {
   removeRecommendations,
   toCliRecommendationPlanEntry,
 } from "../src/domain/index.js";
-import type { ComponentDefinition, ConfirmedStack, StackItem } from "../src/domain/index.js";
+import type { ConfirmedStack, StackItem } from "../src/domain/index.js";
 
-const componentId = (value: string) => value as never;
 const evidence = (path: string, value: string, detectorId: string) => ({
   path: path as never,
   format: "json" as const,
@@ -30,20 +32,6 @@ const item = (category: StackItem["category"], id: string, displayName: string, 
 });
 const stack = (items: readonly StackItem[]): ConfirmedStack => ({ items, resolvedConflicts: [], digest: "a".repeat(64) as never });
 const inputFor = (items: readonly StackItem[]) => ({ stack: stack(items), cliRecommendations: recommendClis(stack(items)) });
-const builtin = (
-  id: string,
-  type: ComponentDefinition["type"],
-  compatibility: ComponentDefinition["compatibility"],
-  priority?: number,
-): ComponentDefinition => ({
-  id: componentId(id),
-  type,
-  name: id,
-  description: `${id} description`,
-  compatibility,
-  source: { kind: "builtin", origin: "auto-ai-setup" },
-  ...(priority === undefined ? {} : { priority }),
-});
 
 describe("pure CLI recommendations", () => {
   it("deduplicates related evidence and uses stable initial CLI ordering", () => {
@@ -94,29 +82,20 @@ describe("compatibility and component selection", () => {
   });
 
   it("orders automatic results, groups the manual inventory, and removes individual recommendations", () => {
-    const components = [
-      builtin("rule.next", "agent-rule", { op: "always" }),
-      builtin("skill.vercel", "skill", { op: "cli", oneOf: ["vercel"] }, 1),
-      builtin("mcp.next", "mcp-server", { op: "stack", category: "framework", oneOf: ["next"] }, 2),
-      builtin("command.never", "agent-command", { op: "stack", category: "framework", oneOf: ["vue"] }),
-    ];
+    const components = builtinAgentComponents.filter((c) =>
+      ["rule.project-safety", "rule.agents-md-base", "mcp.github", "command.review-project", "hook.guard-lockfile"].includes(c.id),
+    );
     const automatic = createComponentSelectionView(components, input);
-    expect(automatic.components.map((view) => view.definition.id)).toEqual([
-      componentId("skill.vercel"),
-      componentId("mcp.next"),
-      componentId("rule.next"),
-    ]);
-    const manual = groupComponentsByType(components, input);
-    expect(manual.groups.map((group) => group.type)).toEqual(["skill", "mcp-server", "agent-rule", "agent-command"]);
-    expect(manual.components).toHaveLength(4);
-    expect(removeRecommendations(automatic.components, [componentId("mcp.next")])).toHaveLength(2);
+    expect(automatic.components.map((v) => v.definition.id).sort()).toEqual(["rule.agents-md-base", "rule.project-safety"]);
+    expect(groupComponentsByType(components, input).components).toHaveLength(5);
+    expect(removeRecommendations(automatic.components, ["rule.project-safety"])).toHaveLength(1);
   });
 
   it("requires explicit decisions for incompatible components and records approve/reject", () => {
-    const component = builtin("skill.vue", "skill", { op: "stack", category: "framework", oneOf: ["vue"] });
+    const component = builtinAgentComponents.find((c) => c.id === "rule.testing.jest")!;
     const pending = applyIncompatibleOverrides([component], input, [component.id]);
     expect(pending.selected).toHaveLength(0);
-    expect(pending.requiresConfirmation[0]?.compatibility.unsatisfied[0]).toContain("framework");
+    expect(pending.requiresConfirmation[0]?.compatibility.unsatisfied[0]).toContain("tool.jest");
     const approved = applyIncompatibleOverrides([component], input, [component.id], [{ componentId: component.id, decision: "approve" }]);
     expect(approved.selected[0]?.incompatibleOverride).toBe("approved");
     const rejected = applyIncompatibleOverrides([component], input, [component.id], [{ componentId: component.id, decision: "reject" }]);
@@ -138,5 +117,52 @@ describe("mode selection", () => {
     expect(mode).toBe("manual");
     expect(prompts).toHaveLength(2);
     expect((prompts[0] as { options: readonly { value: string }[] }).options.map((option) => option.value)).toEqual(["auto", "manual"]);
+  });
+});
+
+describe("reviewed catalog", () => {
+  it("rejects modified and unknown definitions even with overrides", () => {
+    const c = builtinAgentComponents.find((c) => c.id === "rule.project-safety")!;
+    const altered = { ...c, rule: { content: "changed" } };
+    expect(trustFor(c.id, c, { ...manifest, revoked: [c.id] })).toBe("blocked");
+    expect(trustFor("unknown", c)).toBe("pending");
+    expect(trustFor(c.id, altered)).toBe("blocked");
+    expect(createComponentSelectionView([altered], inputFor([]), true).components).toEqual([]);
+    expect(applyIncompatibleOverrides([altered], inputFor([]), [c.id], [{ componentId: c.id, decision: "approve" }]).selected).toEqual([]);
+  });
+  it("matches all pins and requires manual MCP and hook selection", () => {
+    expect([...builtinAgentComponents.map((c) => c.id), ...INITIAL_CLI_ORDER.map((id) => "cli." + id)].sort()).toEqual(
+      Object.keys(manifest.entries)
+        .filter((id) => !(manifest.revoked as string[]).includes(id))
+        .sort(),
+    );
+    for (const c of builtinAgentComponents)
+      if (c.type === "agent-hook" || c.type === "mcp-server") expect(trustFor(c.id, c)).toBe("restricted");
+  });
+  it("scores evidence, deduplicates and excludes unsupported commands", () => {
+    const c = builtinAgentComponents.find((c) => c.id === "command.fix-checks")!;
+    const ts = item("language", "typescript", "TypeScript", "tsconfig.json");
+    const weak = inputFor([{ ...ts, confidence: "derived" }]);
+    expect(createComponentSelectionView([c], weak).components).toEqual([]);
+    expect(createComponentSelectionView([c], weak, true).components[0]?.assessment?.score).toBe(65);
+    expect(createComponentSelectionView([c], { ...inputFor([ts]), agents: ["codex"] }).components).toEqual([]);
+    expect(
+      createComponentSelectionView([c, c], { ...inputFor([ts]), agents: ["kiro"] }).components.map((v) => v.assessment?.score),
+    ).toEqual([85]);
+  });
+  it("requires explicit CLI evidence without extending probe permissions", () => {
+    const d = item("tool", "tool.docker", "Docker", "Dockerfile");
+    expect(
+      recommendClis(
+        stack([
+          { ...d, confidence: "derived" },
+          { ...d, evidence: [] },
+          { ...d, id: "tool.other" },
+        ]),
+      ),
+    ).toEqual([]);
+    expect(recommendClis(stack([d])).map((c) => c.cli)).toEqual(["docker"]);
+    expect(CLI_PROBE_ALLOWLIST).not.toContain("docker");
+    expect(CLI_PROBE_ALLOWLIST).not.toContain("terraform");
   });
 });

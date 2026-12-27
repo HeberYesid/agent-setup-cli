@@ -258,6 +258,8 @@ export class KiroMcpWorkspaceAdapter implements ComponentAdapter<KiroMcpComponen
     this.destination = destination.value;
   }
 
+  public readonly agents = ["kiro"] as const;
+
   public supports(component: KiroMcpComponentDefinition): boolean {
     return component.type === "mcp-server" && component.mcp !== undefined;
   }

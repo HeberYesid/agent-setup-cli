@@ -1,0 +1,102 @@
+[
+  {
+    "id": "rule.infrastructure.docker",
+    "type": "agent-rule",
+    "name": "Contenedores Docker",
+    "description": "Guía cambios en imágenes y servicios a partir de los Dockerfiles y archivos Compose detectados.",
+    "compatibility": {
+      "op": "stack",
+      "category": "tool",
+      "oneOf": ["tool.docker", "tool.docker-compose"]
+    },
+    "source": {
+      "kind": "builtin",
+      "origin": "auto-ai-setup"
+    },
+    "priority": 25,
+    "rule": {
+      "id": "infrastructure-docker",
+      "content": "## Contenedores Docker\n\n- Usa el Dockerfile, el contexto de build y los servicios Compose que ya define el repositorio.\n- Revisa las etapas, puertos, volúmenes y comprobaciones de salud que pueda afectar el cambio.\n- Mantén secretos y credenciales fuera del contexto de build y de las capas de la imagen."
+    }
+  },
+  {
+    "id": "rule.ci.github-actions",
+    "type": "agent-rule",
+    "name": "Flujos de GitHub Actions",
+    "description": "Guía cambios en disparadores, trabajos y permisos de los workflows detectados.",
+    "compatibility": {
+      "op": "stack",
+      "category": "tool",
+      "oneOf": ["tool.github-actions"]
+    },
+    "source": {
+      "kind": "builtin",
+      "origin": "auto-ai-setup"
+    },
+    "priority": 25,
+    "rule": {
+      "id": "ci-github-actions",
+      "content": "## GitHub Actions\n\n- Reutiliza los scripts del proyecto en los jobs y conserva los filtros y dependencias entre trabajos.\n- Revisa los permisos del token, el contexto de eventos y el acceso a secretos al cambiar un disparador.\n- Usa el validador de workflows del repositorio si está configurado."
+    }
+  },
+  {
+    "id": "rule.infrastructure.terraform",
+    "type": "agent-rule",
+    "name": "Infraestructura Terraform",
+    "description": "Guía cambios declarativos en los módulos Terraform detectados.",
+    "compatibility": {
+      "op": "stack",
+      "category": "tool",
+      "oneOf": ["tool.terraform"]
+    },
+    "source": {
+      "kind": "builtin",
+      "origin": "auto-ai-setup"
+    },
+    "priority": 25,
+    "rule": {
+      "id": "infrastructure-terraform",
+      "content": "## Terraform\n\n- Conserva las convenciones de módulos, variables y versiones de providers del proyecto.\n- Comprueba formato y validación en el módulo afectado. Revisa el plan y confirma el entorno antes de aplicar cambios.\n- Documenta los movimientos o reemplazos de recursos que puedan cambiar el estado."
+    }
+  },
+  {
+    "id": "rule.api.openapi",
+    "type": "agent-rule",
+    "name": "Contrato OpenAPI",
+    "description": "Mantiene el contrato detectado alineado con el código y los consumidores de la API.",
+    "compatibility": {
+      "op": "stack",
+      "category": "tool",
+      "oneOf": ["tool.openapi"]
+    },
+    "source": {
+      "kind": "builtin",
+      "origin": "auto-ai-setup"
+    },
+    "priority": 25,
+    "rule": {
+      "id": "api-openapi",
+      "content": "## OpenAPI\n\n- Identifica si el contrato se escribe o se genera a partir del código, y modifica su fuente.\n- Actualiza en conjunto las operaciones, esquemas y respuestas afectadas. Revisa el impacto para clientes existentes.\n- Valida el contrato y regenera clientes o tipos con los scripts del proyecto, si existen."
+    }
+  },
+  {
+    "id": "rule.database.migrations",
+    "type": "agent-rule",
+    "name": "Migraciones SQL",
+    "description": "Guía la evolución del esquema usando el historial de migraciones detectado.",
+    "compatibility": {
+      "op": "stack",
+      "category": "tool",
+      "oneOf": ["tool.sql-migrations"]
+    },
+    "source": {
+      "kind": "builtin",
+      "origin": "auto-ai-setup"
+    },
+    "priority": 25,
+    "rule": {
+      "id": "database-migrations",
+      "content": "## Migraciones SQL\n\n- Sigue el orden y la convención de nombres existentes. Crea una migración nueva para evolucionar esquemas ya desplegados.\n- Comprueba la migración y la estrategia de reversión en una base de pruebas.\n- Revisa el coste de bloqueos y la necesidad de fases para cambios de esquema y datos que afecten tablas activas."
+    }
+  }
+]

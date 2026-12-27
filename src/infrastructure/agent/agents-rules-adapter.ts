@@ -175,7 +175,7 @@ export interface AgentRulesAdapterOptions {
 export class AgentsRuleAdapter implements ComponentAdapter<AgentRuleComponentDefinition> {
   private readonly destination: SafeProjectPath;
   private readonly destinationPath: string;
-  private readonly agents: readonly AgentId[];
+  public readonly agents: readonly AgentId[];
   private readonly targets: AgentTargetResolver | undefined;
 
   public constructor(

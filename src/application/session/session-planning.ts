@@ -32,6 +32,7 @@ export const confirmStack = async (analysis: StackAnalysis, ui: UserInteraction)
 };
 
 export interface PlanningContext {
+  readonly explain?: (message: string) => void;
   readonly root: CanonicalPath;
   readonly runId: RunId;
   readonly input: SessionInput;
@@ -60,8 +61,16 @@ export const prepareSessionPlan = async (context: PlanningContext, dependencies:
   const recommendations = recommendClis(stack);
 
   const excluded = new Set(dependencies.excludedComponents);
+  const projectionService = dependencies.projectionFactory(root, agents, snapshot);
+  const agentAvailability = await projectionService.agentAvailability(definitions);
   const available = definitions.filter(({ id }) => !excluded.has(id));
-  const contextView = { stack, cliRecommendations: recommendations, ...(catalog === undefined ? {} : { catalog }) };
+  const contextView = {
+    stack,
+    agentAvailability,
+    ...(agents ? { agents } : {}),
+    cliRecommendations: recommendations,
+    ...(catalog === undefined ? {} : { catalog }),
+  };
   if (ui.showCatalog)
     ui.showCatalog(
       createComponentSelectionView(available, contextView, false)
@@ -71,7 +80,15 @@ export const prepareSessionPlan = async (context: PlanningContext, dependencies:
   const mode = await ui.chooseMode(input.mode);
   const requested = input.components ?? (mode === "manual" ? undefined : profile?.components?.filter((id) => !excluded.has(id)));
   const view = createComponentSelectionView(available, contextView, mode === "manual" || requested !== undefined);
-  const selections = await selectComponents(view, mode, ui, warnings, requested);
+  if (input.verbose)
+    for (const { definition, assessment } of view.components)
+      if (assessment) context.explain?.(definition.id + " - " + String(assessment.score) + "/100 - " + assessment.reason);
+  const supported = requested?.filter((id) => {
+    if (agentAvailability.get(id)?.length !== 0) return true;
+    warnings.push(`No selected agent supports ${id}`);
+    return false;
+  });
+  const selections = await selectComponents(view, mode, ui, warnings, supported);
   const pilotChrome = snapshot !== undefined && profile !== undefined && (await reservesPilotChrome(snapshot, profile));
   const compatible = selections.filter(({ definition }) => {
     if (pilotChrome && definition.id === "mcp.chrome-devtools") {
@@ -87,7 +104,7 @@ export const prepareSessionPlan = async (context: PlanningContext, dependencies:
   const projection =
     compatible.length === 0
       ? undefined
-      : await dependencies.projectionFactory(root, agents, snapshot).project({
+      : await projectionService.project({
           root,
           stack,
           cliRecommendations: recommendations,

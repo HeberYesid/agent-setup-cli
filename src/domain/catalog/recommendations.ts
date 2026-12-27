@@ -3,77 +3,25 @@ import { evidenceReference } from "../project/stack.js";
 import type { ComponentDefinition, CompatibilityDecision, CompatibilityExpression } from "../planning/models.js";
 import type { CompatibilityInput, ComponentGroup, ComponentSelectionView, ComponentView } from "./models.js";
 
-/** The only external CLIs that can be mentioned by the MVP recommendation engine. */
-export const INITIAL_CLI_ORDER: readonly InitialCli[] = ["gh", "supabase", "vercel", "playwright"];
-
+import rules from "./cli-rules.json" with { type: "json" };
+import { trustFor, assessRelevance } from "./trust.js";
 const COMPONENT_TYPE_ORDER: readonly ComponentDefinition["type"][] = ["skill", "mcp-server", "agent-rule", "agent-command", "agent-hook"];
 
 interface CliRule {
   readonly cli: InitialCli;
   readonly ids: readonly string[];
-  readonly names: readonly string[];
+
   readonly explanation: string;
   readonly instructions: readonly string[];
 }
 
-const CLI_RULES: readonly CliRule[] = [
-  {
-    cli: "gh",
-    ids: ["github", "github-actions", "githubactions"],
-    names: ["github", "github actions"],
-    explanation: "Use gh to inspect repositories, pull requests, issues, and GitHub Actions from the project workflow.",
-    instructions: [
-      "Consult the official gh installation and authentication documentation.",
-      "Install or authenticate gh separately only when you explicitly choose to; auto-ai-setup does not execute it.",
-    ],
-  },
-  {
-    cli: "supabase",
-    ids: ["supabase"],
-    names: ["supabase"],
-    explanation: "Use the Supabase CLI to manage the project's local Supabase configuration and linked database workflow.",
-    instructions: [
-      "Consult the official Supabase CLI installation and project documentation.",
-      "Run Supabase commands separately after reviewing this plan; auto-ai-setup does not execute them.",
-    ],
-  },
-  {
-    cli: "vercel",
-    ids: ["vercel"],
-    names: ["vercel"],
-    explanation: "Use the Vercel CLI to inspect, configure, and deploy the project's Vercel application when desired.",
-    instructions: [
-      "Consult the official Vercel CLI installation and deployment documentation.",
-      "Install or run Vercel separately after explicit user action; auto-ai-setup does not execute it.",
-    ],
-  },
-  {
-    cli: "playwright",
-    ids: ["playwright"],
-    names: ["playwright"],
-    explanation: "Use Playwright's CLI to manage browser binaries and run the project's browser-test workflow.",
-    instructions: [
-      "Consult the official Playwright CLI and browser-installation documentation.",
-      "Install browsers or run Playwright separately; auto-ai-setup does not execute the recommended CLI.",
-    ],
-  },
-];
-
-const normalize = (value: string): string =>
-  value
-    .trim()
-    .toLocaleLowerCase()
-    .replace(/[_\s]+/g, "-");
-const displayNormalize = (value: string): string => value.trim().toLocaleLowerCase().replace(/\s+/g, " ");
-const isMatchingItem = (item: StackItem, rule: CliRule): boolean => {
-  const id = normalize(item.id);
-  const idLeaf = id.includes(".") ? id.slice(id.lastIndexOf(".") + 1) : id;
-  const name = displayNormalize(item.displayName);
-  const idMatches = rule.ids.some(
-    (candidate) => id === candidate || idLeaf === candidate || id.startsWith(`${candidate}.`) || id.includes(`.${candidate}.`),
-  );
-  return idMatches || rule.names.includes(name);
-};
+const CLI_RULES = rules.filter((rule): rule is (typeof rules)[number] & CliRule => trustFor("cli." + rule.cli, rule) === "verified");
+export const INITIAL_CLI_ORDER: readonly InitialCli[] = CLI_RULES.map((rule) => rule.cli);
+const isMatchingItem = (item: StackItem, rule: CliRule): boolean =>
+  item.category === "tool" &&
+  item.confidence === "explicit" &&
+  item.evidence.length > 0 &&
+  rule.ids.some((id) => item.id === id || item.id === "tool." + id || item.id === "tool." + id + ".config");
 
 const uniqueSorted = (values: readonly string[]): readonly string[] =>
   [...new Set(values)].sort((left, right) => left.localeCompare(right));
@@ -266,21 +214,34 @@ const viewFor = (
   definition: ComponentDefinition,
   input: CompatibilityInput,
   incompatibleOverride?: "approved" | "rejected",
-): ComponentView => ({
-  definition,
-  compatibility: evaluateCompatibility(definition.compatibility, input),
-  origin: componentOrigin(definition),
-  ...(incompatibleOverride === undefined ? {} : { incompatibleOverride }),
-});
+): ComponentView => {
+  const availableAgents = input.agentAvailability?.get(definition.id);
+  const compatibility = evaluateCompatibility(definition.compatibility, input);
+  return {
+    assessment: assessRelevance(definition, compatibility, input),
+    definition,
+    ...(availableAgents === undefined ? {} : { availableAgents }),
+    compatibility,
+    origin: componentOrigin(definition),
+    ...(incompatibleOverride === undefined ? {} : { incompatibleOverride }),
+  };
+};
 
 export const compareComponentDefinitions = compareComponents;
 
-/** Returns only compatible components in deterministic type/priority/id order. */
+const selectable = (components: readonly ComponentDefinition[]) => {
+  const seen = new Set<string>();
+  return components.filter((c) => {
+    if (seen.has(c.id) || !["verified", "restricted"].includes(trustFor(c.id, c))) return false;
+    seen.add(c.id);
+    return true;
+  });
+};
 export const recommendComponents = (components: readonly ComponentDefinition[], input: CompatibilityInput): readonly ComponentView[] =>
-  [...components]
-    .sort(compareComponents)
+  selectable(components)
     .map((component) => viewFor(component, input))
-    .filter((view) => view.compatibility.compatible);
+    .filter((view) => view.assessment?.trust === "verified" && view.assessment.score >= 80)
+    .sort((a, b) => (b.assessment?.score ?? 0) - (a.assessment?.score ?? 0) || compareComponents(a.definition, b.definition));
 
 export interface ManualComponentGroups {
   readonly groups: readonly ComponentGroup[];
@@ -289,7 +250,9 @@ export interface ManualComponentGroups {
 
 /** Returns the complete manual inventory, grouped without dropping incompatible entries. */
 export const groupComponentsByType = (components: readonly ComponentDefinition[], input: CompatibilityInput): ManualComponentGroups => {
-  const views = [...components].sort(compareComponents).map((component) => viewFor(component, input));
+  const views = selectable(components)
+    .sort(compareComponents)
+    .map((component) => viewFor(component, input));
   const groups = COMPONENT_TYPE_ORDER.map((type) => ({
     type,
     components: views.filter((view) => view.definition.type === type),
@@ -302,11 +265,12 @@ export const createComponentSelectionView = (
   input: CompatibilityInput,
   manual = false,
 ): ComponentSelectionView => {
+  const available = components.filter((component) => input.agentAvailability?.get(component.id)?.length !== 0);
   if (manual) {
-    const grouped = groupComponentsByType(components, input);
+    const grouped = groupComponentsByType(available, input);
     return { components: grouped.components, groups: grouped.groups, cliRecommendations: input.cliRecommendations };
   }
-  return { components: recommendComponents(components, input), cliRecommendations: input.cliRecommendations };
+  return { components: recommendComponents(available, input), cliRecommendations: input.cliRecommendations };
 };
 
 export const removeComponentRecommendations = <T extends { readonly definition: ComponentDefinition }>(
@@ -349,7 +313,7 @@ export const resolveComponentSelection = (
   const excluded: ComponentView[] = [];
   const requiresConfirmation: ComponentView[] = [];
   const incompatible: ComponentView[] = [];
-  for (const definition of [...components].sort(compareComponents)) {
+  for (const definition of selectable(components).sort(compareComponents)) {
     if (!selected.has(definition.id)) continue;
     const override = decisions.get(definition.id);
     const view = viewFor(definition, input, override === "approve" ? "approved" : override === "reject" ? "rejected" : undefined);

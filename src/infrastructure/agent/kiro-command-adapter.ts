@@ -209,6 +209,8 @@ export class KiroCommandAdapter implements ComponentAdapter<KiroCommandComponent
     this.codec = codec;
   }
 
+  public readonly agents = ["kiro"] as const;
+
   public supports(component: KiroCommandComponentDefinition): boolean {
     return component.type === "agent-command" && component.command !== undefined && isValidId(component.command.id);
   }

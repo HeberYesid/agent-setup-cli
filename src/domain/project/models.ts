@@ -2,7 +2,7 @@ import type { ByteCount, CanonicalPath, ComponentId, Result, SafeProjectPath, Sh
 
 export type ProjectKind = "new" | "existing";
 export type StackCategory = "language" | "package-manager" | "framework" | "tool";
-export type EvidenceFormat = "json" | "toml" | "yaml" | "lockfile" | "source-extension";
+export type EvidenceFormat = "json" | "toml" | "yaml" | "lockfile" | "source-extension" | "text";
 export type Confidence = "explicit" | "derived";
 
 export interface ValidatedProject {
@@ -109,7 +109,7 @@ export interface CliRecommendation {
   readonly pending?: boolean;
 }
 
-export type InitialCli = "gh" | "supabase" | "vercel" | "playwright";
+export type InitialCli = "gh" | "supabase" | "vercel" | "playwright" | "docker" | "terraform";
 
 export interface ScanSummary {
   readonly files: number;

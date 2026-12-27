@@ -105,9 +105,20 @@ La CLI detecta los agentes por archivos y directorios existentes. Por ejemplo, `
 
 La CLI escribe la configuración aprobada sin iniciar los servidores MCP ni ejecutar los hooks. En Codex gestiona bloques delimitados dentro de `.codex/config.toml`.
 
+El catálogo de la sesión muestra los componentes disponibles para el agente elegido. Si eliges varios, muestra la unión e indica los destinos compatibles de cada componente. En modo automático también se aplican los requisitos del stack. La confirmación manual de un requisito del stack no amplía los destinos del componente. Por ejemplo, un hook al guardar un archivo solo aparece para Kiro y un comando slash no se ofrece para Codex.
+
 ## Subcomandos
 
 Los ejemplos con `auto-ai-setup` suponen que tienes el ejecutable local disponible. Desde el repositorio puedes sustituirlo por `node dist/cli/bin.js`. Para `methodology` y `mcp`, la vista previa devuelve una huella que puedes pasar a `--apply` en otra ejecución con las mismas opciones. Si cambia el plan, revisa la nueva propuesta. Con `--check`, el código 0 indica que todo está al día, 1 que quedan cambios y 2 que hubo un error.
+
+### Catálogo de componentes
+
+```bash
+auto-ai-setup catalog
+auto-ai-setup catalog --agents codex,claude-code
+```
+
+El catálogo integrado se devuelve en JSON. Cada entrada incluye los requisitos del stack en `compatibility` y los agentes disponibles en `availableAgents`. Si indicas agentes, solo se incluyen las entradas compatibles con alguno de ellos. El comando no inspecciona el stack ni instala componentes.
 
 ### Metodología opcional
 
@@ -160,3 +171,18 @@ Los subcomandos `tools check` y `tools setup` devuelven 1 si hay requisitos pend
 ## Licencia
 
 El motor conserva la [licencia MIT](LICENSE). Consulta los [límites de distribución de la integración privada](PROCEDENCIA.md).
+
+## Catálogo de recomendaciones
+
+El modo automático evalúa localmente las definiciones de [componentes](src/infrastructure/agent/components.json) y [CLI documentales](src/domain/catalog/cli-rules.json). El catálogo incluye reglas para contenedores, GitHub Actions, Terraform, contratos OpenAPI y migraciones SQL. Docker y Terraform se añaden a las sugerencias documentales. Las reglas de gestores se generan desde los adaptadores existentes.
+
+El [manifiesto de confianza](src/domain/catalog/trust.json) fija el SHA-256 de cada definición serializada con JSON.stringify en UTF-8. Un ID desconocido queda pendiente. Una huella distinta o un ID en `revoked` lo excluye también del modo manual. Los MCP y hooks admitidos requieren selección manual y revisión del plan. Se retiraron las configuraciones sin versión exacta de filesystem, Prisma, MongoDB, Stripe y documentación AWS. La huella cubre la configuración distribuida. Por sí sola no autentica servicios externos, paquetes descargados después ni cambios simultáneos al manifiesto y al código.
+
+El umbral automático es 80. Las dos reglas generales de seguridad y AGENTS.md reciben 80. Las demás requieren compatibilidad y evidencia. Una señal derivada aporta 65 y una explícita 80. Varias referencias con evidencia explícita añaden 10 y un agente seleccionado compatible añade 5. Un destino explícito sin soporte excluye la recomendación automática. La puntuación ordena los resultados y los empates conservan el orden de tipo, prioridad e ID. Usa `--verbose` para consultar motivos. Estas cifras describen relevancia y no certifican seguridad.
+
+### Mantenimiento
+
+1. Ejecuta `pnpm run catalog:discover` para consultar fuentes públicas y generar el [informe de cuarentena](docs/catalog-discovery.md). El flujo semanal hace lo mismo en CI. La IA local es opcional y solo propone etiquetas.
+2. Revisa identidad, licencia, versiones, integridad, dependencias transitivas, permisos y comportamiento antes de proponer una definición. La cuarentena nunca alimenta directamente el motor. Conserva la gestión de Skills en autoskills, que es independiente.
+3. Revisa el cambio de definición y su huella en Git. Usa el prefijo `cli.` para las huellas de herramientas documentales. Para retirar una entrada añade su ID a `revoked` y distribuye la actualización. El motor sin conexión aplica las revocaciones de la versión instalada.
+4. Añade ejemplos positivos y negativos al [benchmark](docs/recommendation-metrics.md). Ejecuta `pnpm run build` y `pnpm run catalog:check`. El registro de feedback es local, voluntario y no cambia el catálogo.

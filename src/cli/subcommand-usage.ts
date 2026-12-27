@@ -1,4 +1,5 @@
 export const subcommandUsage = {
+  catalog: "catalog [--agents <list>]",
   doctor: "doctor [--path <path>] [--json]",
   sync: "sync --path <path> [--agents <list>] [--components <ID,ID>] [--check | --apply <fingerprint>]",
   diff: "diff --path <path> [--agents <list>] [--components <ID,ID>]",

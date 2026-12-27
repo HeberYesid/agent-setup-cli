@@ -60,7 +60,9 @@
     "smoke": "pnpm run build && node scripts/smoke.mjs",
     "traceability": "pnpm run build && pnpm run traceability:built",
     "architecture": "node scripts/archify.mjs",
-    "ci": "pnpm run format:check && pnpm run lint && pnpm run typecheck && pnpm run test:methodology && pnpm run test:coverage && pnpm run smoke && pnpm run traceability:built",
+    "catalog:discover": "node scripts/catalog-discovery.mjs",
+    "catalog:check": "node --test tests/catalog-discovery.test.mjs tests/recommendation-metrics.test.mjs && node benchmarks/run-recommendation-benchmark.mjs --gate",
+    "ci": "pnpm run format:check && pnpm run lint && pnpm run typecheck && pnpm run test:methodology && pnpm run test:coverage && pnpm run smoke && pnpm run catalog:check && pnpm run traceability:built",
     "test:methodology": "node --test resources/metodologia/scripts/catalog.test.mjs resources/metodologia/scripts/review-version.test.mjs",
     "traceability:built": "node dist/infrastructure/traceability/cli.js"
   },

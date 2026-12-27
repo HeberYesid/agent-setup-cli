@@ -64,6 +64,10 @@ export class MarkdownCommandAdapter implements ComponentAdapter<KiroCommandCompo
     private readonly targets: AgentTargetResolver,
   ) {}
 
+  public get agents(): readonly AgentId[] {
+    return [this.profile.agent];
+  }
+
   public supports(component: KiroCommandComponentDefinition): boolean {
     return component.type === "agent-command" && component.command !== undefined && isValidId(component.command.id);
   }

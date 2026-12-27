@@ -1,0 +1,44 @@
+name: Catalog discovery
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "37 8 * * 2"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: catalog-discovery
+  cancel-in-progress: false
+
+jobs:
+  quarantine:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out authorized sources and discovery code
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: "22"
+
+      - name: Verify offline discovery tests
+        run: node --test tests/catalog-discovery.test.mjs
+
+      - name: Discover candidates
+        run: node scripts/catalog-discovery.mjs .artifacts/catalog-quarantine.json
+
+      - name: Upload quarantine
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: catalog-quarantine
+          path: .artifacts/catalog-quarantine.json
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 14
