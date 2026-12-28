@@ -11,13 +11,13 @@
     "project-setup",
     "typescript"
   ],
-  "homepage": "https://github.com/HeberYesid/auto-ai-setup-unificado#readme",
+  "homepage": "https://github.com/HeberYesid/agent-setup-cli#readme",
   "bugs": {
-    "url": "https://github.com/HeberYesid/auto-ai-setup-unificado/issues"
+    "url": "https://github.com/HeberYesid/agent-setup-cli/issues"
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/HeberYesid/auto-ai-setup-unificado.git"
+    "url": "git+https://github.com/HeberYesid/agent-setup-cli.git"
   },
   "license": "SEE LICENSE IN PROCEDENCIA.md",
   "author": "Heber Yesid <heberyesiddazatoloza@gmail.com>",

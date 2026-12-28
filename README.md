@@ -1,4 +1,4 @@
-# Auto AI Setup · Configuración y metodología para agentes
+# Agent Setup CLI · Configuración y metodología para agentes
 
 CLI local para preparar la configuración de Kiro, Claude Code, OpenAI Codex y OpenCode. Detecta las tecnologías del proyecto, recomienda herramientas y presenta un plan de cambios para que lo revises antes de escribir archivos.
 
