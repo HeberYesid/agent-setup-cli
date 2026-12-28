@@ -8,7 +8,7 @@
     "quality_profile": "showcase",
     "feedback_links": false,
     "repository": {
-      "url": "https://github.com/HeberYesid/auto-ai-setup-unificado.git",
+      "url": "https://github.com/HeberYesid/agent-setup-cli.git",
       "revision": "1ed70396b7d765924f7d45eb9936f2eb4f5e5e05",
       "link_mode": "local-only"
     },

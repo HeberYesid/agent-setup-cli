@@ -11,13 +11,13 @@
     "project-setup",
     "typescript"
   ],
-  "homepage": "https://github.com/HeberYesid/auto-ai-setup-unificado#readme",
+  "homepage": "https://github.com/HeberYesid/agent-setup-cli#readme",
   "bugs": {
-    "url": "https://github.com/HeberYesid/auto-ai-setup-unificado/issues"
+    "url": "https://github.com/HeberYesid/agent-setup-cli/issues"
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/HeberYesid/auto-ai-setup-unificado.git"
+    "url": "git+https://github.com/HeberYesid/agent-setup-cli.git"
   },
   "license": "SEE LICENSE IN PROCEDENCIA.md",
   "author": "Heber Yesid <heberyesiddazatoloza@gmail.com>",
@@ -70,18 +70,18 @@
     "traceability:built": "node dist/infrastructure/traceability/cli.js"
   },
   "devDependencies": {
-    "@eslint/js": "9.16.0",
+    "@eslint/js": "9.39.5",
     "@types/node": "22.20.1",
     "@vitest/coverage-v8": "4.1.10",
     "eslint": "9.16.0",
     "fast-check": "4.9.0",
-    "prettier": "3.9.6",
+    "prettier": "3.10.3",
     "typescript": "5.7.2",
-    "typescript-eslint": "8.65.0",
+    "typescript-eslint": "8.77.0",
     "vitest": "4.1.10"
   },
   "private": true,
   "dependencies": {
-    "smol-toml": "1.9.0"
+    "smol-toml": "1.9.1"
   }
 }

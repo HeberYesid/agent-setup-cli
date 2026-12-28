@@ -1,8 +1,8 @@
-# auto-ai-setup
+# Agent Setup CLI · Configuración y metodología para agentes
 
 CLI local para preparar la configuración de Kiro, Claude Code, OpenAI Codex y OpenCode. Detecta las tecnologías del proyecto, recomienda herramientas y presenta un plan de cambios para que lo revises antes de escribir archivos.
 
-Esta integración es **privada**. Consulta [procedencia y permisos](PROCEDENCIA.md), la guía del código `GUIA-PROYECTO.md` del repositorio y el [video de presentación](https://youtu.be/6mrmI47YVTs).
+Esta edición integra el motor de configuración con la [metodología de ingeniería](resources/metodologia/README.md). Consulta [procedencia y permisos](PROCEDENCIA.md), la guía del código `GUIA-PROYECTO.md` del repositorio y el [video de presentación](https://youtu.be/6mrmI47YVTs).
 
 ## Inicio rápido
 
@@ -160,11 +160,11 @@ node dist/cli/bin.js mcp --path $destino --t3
 - La primera importación toma únicamente el Chrome local de `.mcp.json`. El manifiesto `.ai/project.json` guarda la selección portable. Se pueden añadir destinos, sin retirar otros automáticamente. Kiro y OpenCode usan los identificadores `kiro` y `opencode`.
 - Codex conserva el tiempo de arranque de 60 segundos y resuelve la ruta absoluta en cada copia. Mantén esa configuración local fuera del control de versiones. Tras mover el proyecto, genera otra vista previa y aprueba el cambio de ruta.
 - `--t3` solo imprime la definición local. No registra ni inicia servidores.
-- Si existe el sincronizador del piloto, la misma transacción sustituye las versiones reconocidas de los scripts, pruebas y setup-project. Instala primero la versión privada local del motor. El acceso ai:mcp:sync muestra la vista previa y requiere --apply con su huella para escribir. Conserva una copia externa para deshacer una operación completada. Una recuperación incompleta conserva el diario si hay ediciones posteriores.
+- Si existe el sincronizador del piloto, la misma transacción sustituye las versiones reconocidas de los scripts, pruebas y setup-project. Instala primero la versión local del motor. El acceso ai:mcp:sync muestra la vista previa y requiere --apply con su huella para escribir. Conserva una copia externa para deshacer una operación completada. Una recuperación incompleta conserva el diario si hay ediciones posteriores.
 
 ### Herramientas del piloto
 
-En una copia, instala el archivo privado `auto-ai-setup-0.1.0.tgz` como dependencia de desarrollo local con el gestor del proyecto y scripts de instalación deshabilitados. Revisa el lockfile por separado. Desde la raíz del consumidor usa el ejecutable instalado con `tools check --path .`, incluso sin agentes. El diagnóstico compara las versiones declaradas en aiTools y devDependencies con los manifiestos instalados y comprueba gh del sistema. No valida sesiones, acceso de red ni el funcionamiento de cada binario.
+En una copia, instala el paquete local `auto-ai-setup-0.1.0.tgz` como dependencia de desarrollo local con el gestor del proyecto y scripts de instalación deshabilitados. Revisa el lockfile por separado. Desde la raíz del consumidor usa el ejecutable instalado con `tools check --path .`, incluso sin agentes. El diagnóstico compara las versiones declaradas en aiTools y devDependencies con los manifiestos instalados y comprueba gh del sistema. No valida sesiones, acceso de red ni el funcionamiento de cada binario.
 
 Después de migrar el piloto, ejecuta los accesos con `npm run`, `pnpm run` o `bun run`. Los accesos ai:setup y ai:check añaden la comprobación de los destinos seleccionados. ai:update muestra versiones. Con argumentos exactos como `npm run ai:update -- ctx7@0.13.8` propone el comando del gestor y señala cambios mayores sin ejecutarlos. Chrome queda fijado a la versión revisada.
 
@@ -174,7 +174,7 @@ Los subcomandos `tools check` y `tools setup` devuelven 1 si hay requisitos pend
 
 ## Licencia
 
-El motor conserva la [licencia MIT](LICENSE). Consulta los [límites de distribución de la integración privada](PROCEDENCIA.md).
+El motor conserva la [licencia MIT](LICENSE). Consulta los [detalles de procedencia de la integración](PROCEDENCIA.md).
 
 ## Catálogo de recomendaciones
 
