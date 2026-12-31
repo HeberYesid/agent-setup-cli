@@ -1,6 +1,6 @@
 # Agent Setup CLI · Configuración y metodología para agentes
 
-[Read in English](README.en.md)
+[Read in English](docs/README.en.md)
 
 CLI local para preparar la configuración de Kiro, Claude Code, OpenAI Codex y OpenCode. Detecta las tecnologías del proyecto, recomienda herramientas y presenta un plan de cambios para que lo revises antes de escribir archivos.
 
