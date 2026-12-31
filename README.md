@@ -1,8 +1,26 @@
 # Agent Setup CLI · Configuración y metodología para agentes
 
+[Read in English](README.en.md)
+
 CLI local para preparar la configuración de Kiro, Claude Code, OpenAI Codex y OpenCode. Detecta las tecnologías del proyecto, recomienda herramientas y presenta un plan de cambios para que lo revises antes de escribir archivos.
 
 Esta edición integra el motor de configuración con la [metodología de ingeniería](resources/metodologia/README.md). Consulta [procedencia y permisos](PROCEDENCIA.md), la guía del código `GUIA-PROYECTO.md` del repositorio y el [video de presentación](https://youtu.be/6mrmI47YVTs).
+
+## Arquitectura y verificación
+
+```mermaid
+flowchart LR
+    A["CLI o asistente interactivo"] --> B["Orquestador de sesión"]
+    B --> C["Evidencia del stack y capacidades de agentes"]
+    C --> D["Plan, conflictos y huella"]
+    D --> E["Vista previa y aprobación"]
+    E -->|Escrituras aprobadas| F["Motor de transacciones"]
+    F --> G["Bloqueo, diario y archivos"]
+```
+
+El [planificador](src/domain/planning/planner.ts) calcula una huella para la propuesta revisada. El [motor de transacciones](src/infrastructure/transaction/engine.ts) registra las escrituras locales e intenta revertirlas si fallan. Consulta el [recorrido por el código](docs/archify/README.md) para seguir esas decisiones desde el punto de entrada.
+
+Ejecuta `pnpm test` para las pruebas y `pnpm run smoke` para comprobar la CLI compilada. La [CI](.github/workflows/ci.yml) ejecuta `pnpm run ci` con Node.js 22 y 24 en Linux, macOS y Windows. El comando revisa formato, lint, tipos, cobertura, arranque de la CLI, catálogo y trazabilidad. Consulta el [historial de ejecuciones](https://github.com/HeberYesid/agent-setup-cli/actions/workflows/ci.yml).
 
 ## Inicio rápido
 
